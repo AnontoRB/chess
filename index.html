@@ -76,6 +76,12 @@ main{gap:12px;padding:12px;align-items:flex-start}
 aside{width:clamp(280px,28vw,380px)}
 #moves{height:clamp(120px,calc(100dvh - 360px),600px)}
 @media(max-width:700px){main{padding:8px}#board{width:min(calc(100vw - 16px),calc(100dvh - 56px))}aside{width:calc(100vw - 16px)}#moves{height:180px}}
+.wait-only{display:none}
+#dlg.wait[open]{width:100%;height:100%;max-width:100%;max-height:100%;margin:0;border-radius:0;box-sizing:border-box;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:safe center;text-align:center;overflow:auto}
+#dlg.wait>*{width:min(100%,360px)}
+#dlg.wait .wait-only{display:block;font-size:5rem;line-height:1;animation:bob 1.6s ease-in-out infinite alternate}
+@keyframes bob{to{transform:translateY(-12px)}}
+@media(prefers-reduced-motion:reduce){#dlg.wait .wait-only{animation:none}}
 .sq.mark{background-image:linear-gradient(rgba(235,97,80,.8),rgba(235,97,80,.8))}
 </style>
 </head>
@@ -93,6 +99,7 @@ aside{width:clamp(280px,28vw,380px)}
   <label>Show move hints <input type="checkbox" id="hints" checked></label>
 </div>
 <dialog id="dlg" aria-labelledby="dt">
+  <div class="wait-only" aria-hidden="true">♞</div>
   <h2 id="dt">Play with a friend</h2>
   <div id="setup">
     <p>Your pieces</p>
@@ -224,11 +231,12 @@ function score(){
   }));
   return t;
 }
+const gain=m=>m.captured?10*VAL[m.captured]-VAL[m.piece]+10000:0;
 function search(d,a,b){
-  if(game.in_checkmate())return -100000-d;
-  if(game.in_draw())return 0;
-  if(!d)return score();
-  const ms=game.moves().sort((x,y)=>y.includes('x')-x.includes('x'));
+  if(!d)return game.in_check()&&game.in_checkmate()?-100000:score();
+  const ms=game.moves({verbose:true});
+  if(!ms.length)return game.in_check()?-100000-d:0;
+  ms.sort((x,y)=>gain(y)-gain(x));
   for(const m of ms){
     game.move(m);const v=-search(d-1,-b,-a);game.undo();
     if(v>=b)return b;
@@ -275,6 +283,7 @@ function tick(){
   const now=Date.now(),gone=now-stamp;stamp=now;
   if(!playing||over||game.game_over()||!+$('time').value||!game.history().length)return;
   const c=game.turn();clock[c]=Math.max(0,clock[c]-gone);
+  if(net&&!clock[c]){if(c!==me)return showClock();conn.send({t:'flag'});}
   if(!clock[c])finish(c===me?'Time out. Bot wins.':'Bot ran out of time. You win!');else showClock();
 }
 setInterval(tick,200);
@@ -358,52 +367,78 @@ $('hint').onclick=()=>{
 $('save').onclick=()=>{const a=document.createElement('a');a.href='data:text/plain,'+encodeURIComponent(game.pgn());a.download='schess.pgn';a.click();};
 $('opts').onclick=()=>{$('gear').onclick();scrollTo(0,0);};
 var net=false,peer=null,conn=null,offered=false;
-function leave(){net=false;offered=false;const p=peer;peer=conn=null;p?.destroy();$('link').value='';
+function leave(){clearTimeout(later);retry=null;forget();waiting();if(peer&&location.hash.startsWith('#game-'))history.replaceState(null,'',location.pathname+location.search);net=false;offered=false;const p=peer;peer=conn=null;p?.destroy();$('link').value='';
   ['undo','hint','rematch'].forEach(i=>$(i).hidden=false);$('draw2').hidden=true;$('draw2').textContent='½ Draw';}
+const KEY='schess-host';
+let retry=null,later=0;
+function waiting(title){$('dlg').classList.toggle('wait',!!title);$('dt').textContent=title||'Play with a friend';}
+function saved(){try{return JSON.parse(sessionStorage.getItem(KEY));}catch(e){return null;}}
+function forget(){try{sessionStorage.removeItem(KEY);}catch(e){}}
 function note(text){$('info').textContent=text;if(!net&&!$('dlg').open){$('setup').hidden=true;$('dlg').showModal();}if(net&&!over&&!game.game_over())finish(text);}
 function wire(c){
   conn=c;
   c.on('data',d=>{
-    if(d.t==='start'){$('dlg').close();$('time').value=d.time;inc=d.inc;begin(d.color);}
+    if(d.t==='start'){clearTimeout(later);retry=null;waiting();$('dlg').close();$('time').value=d.time;inc=d.inc;begin(d.color);}
     if(!net)return;
     if(d.t==='move'&&!over&&game.turn()!==me){
       tick();const m=game.move(d);if(!m)return;
       clock[m.color]=d.clock;last=m;view=null;times[game.history().length-1]=(Date.now()-moved)/1000;moved=Date.now();offered=false;$('draw2').textContent='½ Draw';draw();
     }
+    if(d.t==='flag'&&!over)finish('Friend ran out of time. You win!');
     if(d.t==='resign'&&!over)finish('Friend resigned. You win!');
     if(d.t==='offer'){offered=true;$('draw2').textContent='Accept draw';$('status').textContent='Friend offers a draw';}
     if(d.t==='accept'&&!over)finish('Draw agreed');
   });
-  c.on('close',()=>{if(conn===c)note('Friend disconnected');});
+  c.on('close',()=>{if(conn!==c)return;if(net)return note('Friend disconnected');conn=null;retry?.();});
+  c.on('error',()=>{if(conn===c&&!net){conn=null;retry?.();}});
 }
 function begin(c){
   net=true;start(c);
   ['undo','hint','rematch'].forEach(i=>$(i).hidden=true);$('draw2').hidden=false;
 }
-function open_(onOpen){
-  if(!window.Peer){$('info').textContent="Couldn't load the connection library. Check your internet.";return;}
-  peer=new Peer();
-  peer.on('open',onOpen);
-  peer.on('error',()=>note("Couldn't connect. Ask for a new link or try again."));
+function open_(onOpen,id,onConn){
+  if(!window.Peer){$('info').textContent="Couldn't load the connection library. Check your internet and reload.";return;}
+  const mine=peer=id?new Peer(id):new Peer();
+  mine.on('open',i=>{if(peer===mine)onOpen(i);});
+  if(onConn)mine.on('connection',onConn);
+  mine.on('disconnected',()=>setTimeout(()=>{if(peer===mine&&!mine.destroyed&&mine.disconnected)mine.reconnect();},1000));
+  mine.on('error',e=>{
+    if(peer!==mine||net)return;
+    if(e.type==='peer-unavailable'&&retry){conn=null;return retry("Your friend isn't online yet. Ask them to keep their page open.");}
+    if(['network','server-error','socket-error','socket-closed','unavailable-id','disconnected'].includes(e.type)){
+      $('info').textContent='Reconnecting… ('+e.type+')';
+      setTimeout(()=>{if(peer===mine&&mine.destroyed)open_(onOpen,id,onConn);},3000);
+    }else note("Couldn't connect. Try again. (code: "+e.type+')');
+  });
 }
+function host(game_){
+  const {id,pick,time}=game_,[m,i=0]=time.split('+').map(Number);
+  try{sessionStorage.setItem(KEY,JSON.stringify(game_));}catch(e){}
+  waiting('Waiting for your friend');$('setup').hidden=true;$('share').hidden=true;$('info').textContent='Creating link…';
+  if(!$('dlg').open)$('dlg').showModal();
+  open_(()=>{
+    $('link').value=location.href.split('#')[0]+'#game-'+id;$('share').hidden=false;$('copy').textContent='Copy link';
+    $('info').textContent='Send this link to your friend and keep this page open. The game starts when they join.';
+  },id,c=>{
+    if(net||conn?.open)return c.close();
+    wire(c);
+    c.on('open',()=>{
+      if(net||conn!==c)return c.close();
+      const mine=pick==='r'?(Math.random()<.5?'w':'b'):pick;$('time').value=m;inc=i;
+      c.send({t:'start',color:mine==='w'?'b':'w',time:m,inc:i});forget();waiting();$('dlg').close();begin(mine);
+    });
+  });
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&peer&&!peer.destroyed&&peer.disconnected)peer.reconnect();});
 let pick='r';
 $('create').onclick=()=>{leave();$('setup').hidden=false;$('share').hidden=true;$('info').textContent='';$('dlg').showModal();};
 document.querySelectorAll('#colorpick button').forEach(x=>x.onclick=()=>{document.querySelector('#colorpick .on').classList.remove('on');x.classList.add('on');pick=x.dataset.c;});
 $('shut').onclick=()=>{$('dlg').close();leave();};
-$('dlg').oncancel=()=>leave();
+$('dlg').oncancel=e=>{if($('dlg').classList.contains('wait'))e.preventDefault();else leave();};
 $('copy').onclick=()=>{$('link').select();(navigator.clipboard?.writeText($('link').value)||Promise.reject()).then(()=>$('copy').textContent='Copied').catch(()=>$('copy').textContent='Press Ctrl+C');};
 $('done').onclick=()=>{
-  const [m,i=0]=$('ftime').value.split('+').map(Number);
-  $('setup').hidden=true;$('info').textContent='Creating link…';
-  open_(id=>{
-    $('link').value=location.href.split('#')[0]+'#game-'+id;$('share').hidden=false;$('copy').textContent='Copy link';
-    $('info').textContent='Send this link to your friend and keep this page open.';
-  });
-  peer?.on('connection',c=>{
-    if(conn)return c.close();
-    wire(c);
-    c.on('open',()=>{const mine=pick==='r'?(Math.random()<.5?'w':'b'):pick;$('time').value=m;inc=i;c.send({t:'start',color:mine==='w'?'b':'w',time:m,inc:i});$('dlg').close();begin(mine);});
-  });
+  if(location.protocol==='file:'){$('info').textContent='Open your github.io site to make a link.';return;}
+  host({id:'schess-'+Date.now().toString(36)+Math.random().toString(36).slice(2,8),pick,time:$('ftime').value});
 };
 const toMenu=$('back').onclick;
 $('back').onclick=()=>{leave();toMenu();};
@@ -418,9 +453,19 @@ $('draw2').onclick=()=>{
   if(offered){conn.send({t:'accept'});finish('Draw agreed');}else{conn.send({t:'offer'});$('status').textContent='Draw offered';}
 };
 function join(){
-  const id=location.hash.match(/^#game-(.+)$/)?.[1];if(!id)return;
-  leave();$('setup').hidden=true;$('share').hidden=true;$('info').textContent='Joining your friend…';$('dlg').showModal();
-  open_(()=>wire(peer.connect(id,{reliable:true})));
+  const id=location.hash.match(/^#game-(.+)$/)?.[1],own=saved();
+  if(own&&(!id||id===own.id)){if(!peer)host(own);return;}
+  if(!id)return;
+  if(peer&&peer.id===id){$('info').textContent='This is your own link. Send it to your friend.';return;}
+  leave();waiting('Joining your friend');$('setup').hidden=true;$('share').hidden=true;$('info').textContent='Connecting…';
+  if(!$('dlg').open)$('dlg').showModal();
+  const attempt=()=>{
+    if(net||conn||!peer||peer.destroyed||!peer.open)return;
+    const c=peer.connect(id,{reliable:true});wire(c);
+    later=setTimeout(()=>{if(conn===c&&!net){conn=null;c.close();retry("Still can't reach your friend. If this goes on, try mobile data or another Wi-Fi.");}},15000);
+  };
+  retry=text=>{clearTimeout(later);if(text)$('info').textContent=text;later=setTimeout(attempt,3000);};
+  open_(attempt);
 }
 var arrows=[],aFrom=null;
 function paint(){
