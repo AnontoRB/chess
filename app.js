@@ -1836,7 +1836,7 @@ function fx(kind) {
     ac.resume();
     // [pitch, start, length] of each note
     const [wave, notes] = {
-      check: ['triangle', [[880, 0, 0.12], [1175, 0.13, 0.2]]],
+      check: ['square', [[880, 0.05, 0.14], [1320, 0.22, 0.3]]],
       mate: ['triangle', [[523, 0, 0.18], [659, 0.16, 0.18], [784, 0.32, 0.18], [1047, 0.48, 0.5]]],
       illegal: ['square', [[160, 0, 0.09], [120, 0.11, 0.16]]],
     }[kind];
@@ -1846,7 +1846,7 @@ function fx(kind) {
         t = ac.currentTime + at;
       o.type = wave;
       o.frequency.value = pitch;
-      g.gain.setValueAtTime(kind === 'illegal' ? 0.12 : 0.25, t);
+      g.gain.setValueAtTime(kind === 'mate' ? 0.3 : 0.18, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + length);
       o.connect(g).connect(ac.destination);
       o.start(t);
@@ -1858,7 +1858,10 @@ function fx(kind) {
 }
 function moveSound(san) {
   if (san.includes('#')) fx('mate');
-  else if (san.includes('+')) fx('check');
+  else if (san.includes('+')) {
+    sound(san.includes('x'));
+    fx('check');
+  }
   else sound(san.includes('x'));
 }
 // Text symbols and point values for each piece type.
@@ -1976,12 +1979,14 @@ function draw() {
     Object.entries(left[c])
       .map(([t, n]) => ICON[t].repeat(Math.max(0, n)))
       .join('');
-  $('taken').textContent = 'You took: ' + lost(me === 'w' ? 'b' : 'w') + '\nBot took: ' + lost(me);
+  $('taken').textContent =
+    (myName() || 'You') + ' took: ' + lost(me === 'w' ? 'b' : 'w') +
+    '\n' + rivalName() + ' took: ' + lost(me);
   if (h.length > heard) moveSound(h[h.length - 1]);
   heard = h.length;
   if (typeof arrows !== 'undefined') paint();
   showClock();
-  if (net) $('status').textContent = $('status').textContent.replace('Bot', 'Friend');
+  $('status').textContent = named($('status').textContent);
 }
 // A square was tapped: select a piece or make a move.
 function click(s) {
@@ -2119,7 +2124,7 @@ function start(c) {
 }
 // show the chosen bot strength
 $('level').oninput = () => {
-  $('elo').textContent = $('level').value;
+  $('elo').textContent = $('level').value + ' · ' + botName();
 };
 $('asW').onclick = () => start('w');
 $('asB').onclick = () => start('b');
@@ -2578,7 +2583,8 @@ function wire(c) {
     if (d.t === 'start') {
       key = d.key;
       friendRating = d.rating || 400;
-      c.send({ t: 'rating', rating: myRating() });
+      friendName = cleanName(d.name) || 'Friend';
+      c.send({ t: 'rating', rating: myRating(), name: myName() });
       hostId = c.peer;
       clearTimeout(later);
       retry = null;
@@ -2589,7 +2595,11 @@ function wire(c) {
       begin(d.color);
     }
     if (!net) return;
-    if (d.t === 'rating') friendRating = d.rating;
+    if (d.t === 'rating') {
+      friendRating = d.rating;
+      friendName = cleanName(d.name) || 'Friend';
+      draw();
+    }
     if (d.t === 'rematch' && !running()) {
       friendRating = d.rating || friendRating;
       theyAsked = true;
@@ -2625,7 +2635,7 @@ function wire(c) {
     if (d.t === 'offer') {
       offered = true;
       $('draw2').textContent = 'Accept draw';
-      $('status').textContent = 'Friend offers a draw';
+      $('status').textContent = named('Friend offers a draw');
     }
     if (d.t === 'accept' && !over) finish('Draw agreed');
   });
@@ -2694,7 +2704,7 @@ function paintRematch() {
     text = !net
       ? 'Rematch'
       : friendGone
-        ? 'Friend left'
+        ? friendName + ' left'
         : asked
           ? 'Waiting for friend…'
           : theyAsked
@@ -2823,7 +2833,7 @@ function host(game_) {
         inc = i;
         key = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
         hostId = null;
-        c.send({ t: 'start', color: mine === 'w' ? 'b' : 'w', time: m, inc: i, key, rating: myRating() });
+        c.send({ t: 'start', color: mine === 'w' ? 'b' : 'w', time: m, inc: i, key, rating: myRating(), name: myName() });
         forget();
         waiting();
         $('dlg').close();
@@ -2906,8 +2916,56 @@ $('draw2').onclick = () => {
     $('status').textContent = 'Draw offered';
   }
 };
+// --- Player names: kept in this browser, sent to the friend when playing ---
+var friendName = 'Friend',
+  typedName = ''; // used if the browser blocks storage
+const cleanName = (n) => String(n || '').replace(/\s+/g, ' ').trim().slice(0, 16);
+function myName() {
+  try {
+    return cleanName(localStorage.getItem('schess-name')) || typedName;
+  } catch (e) {
+    return typedName;
+  }
+}
+// One name for each bot strength: 0, 100, 200 … 1200.
+function botName() {
+  const names = [
+    'Anonto', 'Rafi', 'Nabil', 'Tanvir', 'Sakib', 'Arif', 'Mahin',
+    'Fahim', 'Rakib', 'Shuvo', 'Imran', 'Zayan', 'Sufian',
+  ];
+  return names[Math.round(+$('level').value / 100)] || 'Bot';
+}
+function rivalName() {
+  return net ? friendName : botName();
+}
+// Shows the friend's real name in place of the word "Friend".
+function named(text) {
+  return text.replace(/\bFriend\b|\bBot\b/g, rivalName);
+}
+// Nothing starts until a name is given: the box has no cancel or skip.
+function askName(then) {
+  const d = $('namebox'),
+    input = $('namein');
+  input.value = myName();
+  d.oncancel = (e) => e.preventDefault();
+  d.onclose = () => !myName() && d.showModal();
+  $('nameform').onsubmit = (e) => {
+    e.preventDefault();
+    const name = cleanName(input.value);
+    if (!name) return input.focus();
+    typedName = name;
+    try {
+      localStorage.setItem('schess-name', name);
+    } catch (err) {}
+    d.close();
+    draw();
+    then?.();
+  };
+  if (!d.open) d.showModal();
+}
 // Joins a game from a link, or restores your own waiting room.
 function join() {
+  if (!myName()) return askName(join);
   const id = location.hash.match(/^#game-(.+)$/)?.[1],
     own = saved();
   if (own && (!id || id === own.id)) {
@@ -3033,6 +3091,9 @@ try {
 } catch (e) {}
 IDS.forEach((i) => ($(i).oninput = apply));
 apply();
+$('level').oninput();
+$('rename').onclick = () => askName();
+if (!myName()) askName();
 $('hear').onclick = () => sound(false);
 $('hearx').onclick = () => sound(true);
 join();
@@ -3396,8 +3457,8 @@ $('gear').onclick = () => {
     const mine = flip ? top : bot,
       theirs = flip ? bot : top;
     [
-      [mine, me, 'You'],
-      [theirs, me === 'w' ? 'b' : 'w', net ? 'Friend' : 'Bot'],
+      [mine, me, myName() || 'You'],
+      [theirs, me === 'w' ? 'b' : 'w', rivalName()],
     ].forEach(([bar, c, name]) => {
       bar.children[0].textContent = (c === 'w' ? '♔ ' : '♚ ') + name;
       const o = bar.children[1];
@@ -3415,6 +3476,33 @@ $('gear').onclick = () => {
     if (a === 'new') newGame();
     else if (a !== 'x') $(a).click();
   };
+  // Covers each king's square, then shrinks into the corner as the box opens.
+  let endedAt = 0;
+  function markKings() {
+    if (!shownEnd || shownEnd.result === 'draw' || view !== null) return;
+    const other = me === 'w' ? 'b' : 'w',
+      winner = shownEnd.result === 'win' ? me : other,
+      [icon, word] = {
+        mate: ['#', 'Checkmate'],
+        time: ['⏱\uFE0E', 'Time out'],
+        resign: ['⚑\uFE0E', 'Resigned'],
+        left: ['⚑\uFE0E', 'Left'],
+        link: ['⚑\uFE0E', 'Disconnected'],
+      }[shownEnd.how];
+    for (const el of $('board').querySelectorAll('.sq')) {
+      const p = game.get(el.dataset.s);
+      if (p?.type !== 'k') continue;
+      const won = p.color === winner,
+        mark = document.createElement('u');
+      mark.className = 'fin ' + (won ? 'win' : 'lose');
+      // carries on from where it was if the board is redrawn
+      mark.style.setProperty('--ago', endedAt - Date.now() + 'ms');
+      mark.innerHTML = `<i>${won ? '♛\uFE0E' : icon}</i><em>${won ? 'Winner' : word}</em>`;
+      // on the top row the word goes under the square, so it isn't cut off
+      if ([...el.parentNode.children].indexOf(el) < 8) mark.classList.add('top');
+      el.append(mark);
+    }
+  }
   // same time control again: a new link for a friend, or a new bot game
   function newGame() {
     const t = $('time').value;
@@ -3531,7 +3619,8 @@ $('gear').onclick = () => {
           `<div class="${k}"><span><i>${icon}</i>${mine ? mine[k] || 0 : counts === null ? '–' : '…'}</span>${name}</div>`,
       )
       .join('');
-    $('endsay').textContent = comment(shownEnd, mine);
+    const say = comment(shownEnd, mine);
+    $('endsay').textContent = say.replace(/[Yy]our (friend|opponent)/g, rivalName);
   }
   window.onReview = (counts) => {
     if (shownEnd) stats(counts);
@@ -3541,7 +3630,7 @@ $('gear').onclick = () => {
       [rating, change] = rate(end.result),
       t = +$('time').value;
     d.querySelector('h2').textContent = { win: '🏆 You Won!', loss: 'You Lost', draw: 'Draw' }[end.result];
-    $('endhow').textContent = WORDS[end.how][0];
+    $('endhow').textContent = WORDS[end.how][0].replace('Opponent', rivalName());
     $('endrating').textContent = rating;
     const c = $('endchange');
     c.textContent = (change > 0 ? '+' : '') + change;
@@ -3563,15 +3652,22 @@ $('gear').onclick = () => {
       !!(over || game.game_over()) &&
       game.history().length > 0;
     const fresh = done && !shown;
+    if (fresh) endedAt = Date.now();
     if (!done && d.open) d.close();
     if (done !== shown) paintRematch();
     shown = done;
     if (!done) shownEnd = null;
     if (fresh) {
       fill();
-      d.showModal();
-      setTimeout(window.quietReview);
+      // the kings are marked first, then the result box opens
+      const end = shownEnd;
+      setTimeout(() => {
+        if (shownEnd !== end) return;
+        if (!d.open) d.showModal();
+        window.quietReview();
+      }, 1700);
     }
+    markKings();
   };
   addEventListener('resize', () => draw());
   draw();
@@ -4029,6 +4125,48 @@ function puzzleTools(Chess) {
     c +
     '"/>';
   const SCENES = {
+    // plain near-black with a faint grid
+    obsidian: () =>
+      svg(
+        sky('ob') +
+          many(17, (i) => `<path d="M${i * 100} 0V900M0 ${i * 100}H1600" stroke="#fff" opacity=".035"/>`),
+        grad('ob', '#17181d', '#0b0c0f'),
+      ),
+    aurora: () =>
+      svg(
+        sky('au') +
+          many(110, () => `<circle cx="${rnd(0, 1600)}" cy="${rnd(0, 600)}" r="${rnd(0.5, 1.8)}" fill="#fff" opacity="${rnd(0.3, 0.9)}"/>`) +
+          ['#3dffb0', '#37c8ff', '#b66bff']
+            .map((c, i) => `<path d="M-50 ${260 + i * 70}C300 ${40 + i * 90} 650 ${460 + i * 40} 1000 ${200 + i * 60}S1500 ${120 + i * 90} 1650 ${220 + i * 50}" fill="none" stroke="${c}" stroke-width="80" opacity=".16"/>`)
+            .join('') +
+          hill('M0 760L260 600L460 730L760 560L1050 740L1330 620L1600 720', '#08181c') +
+          pines(900, 110, '#030b0d', 34),
+        grad('au', '#020812', '#06202a', '#0b3038'),
+      ),
+    neon: () =>
+      svg(
+        sky('ne') +
+          '<circle cx="800" cy="520" r="200" fill="#ff4fa3" opacity=".55"/>' +
+          many(26, (i) => {
+            const x = i * 63,
+              h = rnd(120, 380);
+            return (
+              `<rect x="${x}" y="${900 - h}" width="58" height="${h}" fill="#0a0618"/>` +
+              many(8, () => `<rect x="${x + rnd(6, 44)}" y="${rnd(915 - h, 880)}" width="8" height="10" fill="${rnd(0, 1) < 0.5 ? '#37f0ff' : '#ff5fd2'}" opacity="${rnd(0.4, 0.9)}"/>`)
+            );
+          }),
+        grad('ne', '#07031a', '#1d0b3d', '#451257'),
+      ),
+    volcano: () =>
+      svg(
+        sky('vo') +
+          '<circle cx="800" cy="440" r="240" fill="#ff5a1f" opacity=".14"/>' +
+          hill('M0 800L480 700L730 430L870 430L1120 700L1600 780', '#1c0c0b') +
+          '<path d="M740 430h120l-30 30-20 130-25-90-25 60Z" fill="#ff6a1f"/>' +
+          many(70, () => `<circle cx="${rnd(450, 1150)}" cy="${rnd(60, 430)}" r="${rnd(1.5, 4)}" fill="#ffa640" opacity="${rnd(0.3, 0.9)}"/>`) +
+          hill('M0 860Q400 780 800 870T1600 840', '#0d0605'),
+        grad('vo', '#0c0608', '#2a0d0d', '#5a1a10'),
+      ),
     charcoal: () =>
       svg(
         sky('wd') +
@@ -4271,6 +4409,10 @@ function puzzleTools(Chess) {
     ocean: 'Deep sea',
     rose: 'Cherry blossom',
     desert: 'Desert sunset',
+    obsidian: 'Obsidian',
+    aurora: 'Northern lights',
+    neon: 'Neon city',
+    volcano: 'Volcano night',
     '': 'Classic',
   };
   const art = (k) => {
@@ -4402,7 +4544,10 @@ function puzzleTools(Chess) {
       // games saved before this change have no ratings
       b.innerHTML =
         `<span>(${g.opp === 'Friend' ? 'Friend' : 'Bot'}) <b class="${kind}">${word}</b></span>` +
-        `<small>You ${+g.myElo || '—'} · ${g.opp === 'Friend' ? 'Friend' : 'Bot'} ${+g.oppElo || '—'}</small>`;
+        `<small></small>`;
+      b.querySelector('small').textContent =
+        `${g.myName || myName() || 'You'} ${+g.myElo || '—'} · ` +
+        `${g.oppName || g.opp} ${+g.oppElo || '—'}`;
       b.onclick = () => open(g);
       hist.append(b);
     });
@@ -4418,6 +4563,8 @@ function puzzleTools(Chess) {
               id: gameId,
               date: new Date().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }),
               opp: net ? 'Friend' : 'Bot',
+              myName: myName(),
+              oppName: rivalName(),
               me,
               result,
               myElo: window.startElo?.me,

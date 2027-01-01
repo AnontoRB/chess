@@ -704,6 +704,46 @@ body.puz :is(.bar output, #steps, #moves, #clock, .nav, .acts, #tabs, #status + 
   --light: #f8e2bb !important;
   --dark: #b8693f !important;
 }
+:root[data-skin='obsidian'] {
+  color-scheme: dark;
+  --bg: #0e0f12 !important;
+  --panel: #1a1c22 !important;
+  --ink: #eceef2 !important;
+  --glass: rgba(22, 23, 29, 0.94);
+  --glow: #9aa7bd;
+  --light: #b9bec9 !important;
+  --dark: #4b5260 !important;
+}
+:root[data-skin='aurora'] {
+  color-scheme: dark;
+  --bg: #04141b !important;
+  --panel: #0c2a31 !important;
+  --ink: #e3fbf3 !important;
+  --glass: rgba(6, 30, 38, 0.93);
+  --glow: #4dffb8;
+  --light: #bfe8dc !important;
+  --dark: #2f6f73 !important;
+}
+:root[data-skin='neon'] {
+  color-scheme: dark;
+  --bg: #100726 !important;
+  --panel: #1f1042 !important;
+  --ink: #f4eaff !important;
+  --glass: rgba(24, 11, 52, 0.93);
+  --glow: #ff5fd2;
+  --light: #d9c8f5 !important;
+  --dark: #6a3fa0 !important;
+}
+:root[data-skin='volcano'] {
+  color-scheme: dark;
+  --bg: #160808 !important;
+  --panel: #2b1110 !important;
+  --ink: #ffece2 !important;
+  --glass: rgba(34, 13, 12, 0.93);
+  --glow: #ff7a2f;
+  --light: #e8c3ad !important;
+  --dark: #8a3a2a !important;
+}
 :root[data-skin]:not([data-skin='']) body {
   min-height: 100dvh;
   background: var(--bg);
@@ -964,4 +1004,133 @@ label.stack {
 }
 #hist .lose {
   color: #e05252;
+}
+/* name box */
+#namebox {
+  text-align: center;
+}
+#nameform > * {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 12px;
+}
+#namein {
+  font: inherit;
+  padding: 10px;
+}
+/* winner and loser marks on the kings */
+.sq .fin {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  top: -6%;
+  right: -6%;
+  width: 40%;
+  height: 40%;
+  border-radius: 50%;
+  color: #fff;
+  text-shadow: none;
+  text-decoration: none;
+  pointer-events: none;
+  animation: fin 2.4s ease-in-out var(--ago) both;
+}
+.fin.win {
+  background: #7fb24a;
+}
+.fin.lose {
+  background: #e23b3b;
+}
+.fin i {
+  font: bold 2.6cqw/1 sans-serif;
+  animation: fin-icon 2.4s ease-in-out var(--ago) both;
+}
+.fin em {
+  position: absolute;
+  bottom: 85%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #fff;
+  border-radius: 99px;
+  padding: 0.3em 0.8em;
+  font: bold 2.4cqw/1.2 sans-serif;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px #0006;
+  opacity: 0;
+  animation: fin-word 2.4s var(--ago) both;
+}
+.win em {
+  color: #5c9130;
+}
+.lose em {
+  color: #d62c2c;
+}
+@keyframes fin {
+  0% {
+    top: 50%;
+    right: 50%;
+    width: 0;
+    height: 0;
+    border-radius: 50%;
+  }
+  15%,
+  70% {
+    top: 0;
+    right: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+  }
+}
+@keyframes fin-icon {
+  15%,
+  70% {
+    font-size: 7cqw;
+  }
+}
+@keyframes fin-word {
+  15%,
+  70% {
+    opacity: 1;
+  }
+  85%,
+  100% {
+    opacity: 0;
+  }
+}
+.fin.top em {
+  bottom: auto;
+  top: 85%;
+}
+/* controls take their colours from the theme (Classic keeps its own) */
+:root[data-skin]:not([data-skin='']) {
+  accent-color: var(--glow);
+}
+:root[data-skin]:not([data-skin='']) :is(.b, #steps button, .acts button, select, input:not([type='range'], [type='checkbox'], [type='color'])) {
+  background: color-mix(in srgb, var(--glow) 16%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--glow) 40%, transparent);
+  color: var(--ink);
+}
+:root[data-skin]:not([data-skin='']) :is(.b, #steps button, .acts button):hover {
+  background: color-mix(in srgb, var(--glow) 32%, var(--panel));
+}
+:root[data-skin]:not([data-skin='']) .b.main {
+  background: var(--glow) !important;
+  border-color: var(--glow);
+  color: #111;
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--glow) 55%, #000);
+}
+:root[data-skin]:not([data-skin='']) .b.main:hover {
+  background: color-mix(in srgb, var(--glow) 85%, #fff) !important;
+}
+:root[data-skin]:not([data-skin='']) #tabs .on {
+  background: var(--glow);
+  color: #111;
+}
+:root[data-skin]:not([data-skin='']) dialog {
+  border: 2px solid var(--glow);
+}
+:root[data-skin]:not([data-skin='']) header b,
+:root[data-skin]:not([data-skin='']) header span {
+  color: var(--glow);
 }

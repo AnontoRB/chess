@@ -28,6 +28,7 @@
       <button id="gear" aria-label="Settings" aria-expanded="false">⚙︎</button>
     </header>
     <div id="settings" hidden>
+      <button type="button" class="b" id="rename">Change name</button>
       <label
         >Pieces
         <select id="pieces" aria-label="Piece color">
@@ -171,6 +172,13 @@
         </section>
       </aside>
     </main>
+    <dialog id="namebox">
+      <form id="nameform">
+        <h2>What is your name?</h2>
+        <input id="namein" maxlength="16" placeholder="Your name" autocomplete="nickname" required />
+        <button class="b main">Start</button>
+      </form>
+    </dialog>
     <dialog id="end1">
       <button id="endx" data-a="x" aria-label="Close">✕</button>
       <h2></h2>
