@@ -1,7 +1,7 @@
 // Offline support and fast loading.
 // The saved copy is shown at once; a newer version is downloaded for next time.
-const CACHE = 'schess-v2';
-const FILES = ["./", "index.html", "style.css", "sounds.js", "engine.js", "chess.js", "pieces.js", "game.js", "review.js", "animation.js", "clocks.js", "menu.js", "history.js"];
+const CACHE = 'schess-v4';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'extras.js'];
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
