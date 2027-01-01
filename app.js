@@ -1914,18 +1914,8 @@ function draw() {
       ($('hints').checked && can.includes(s) ? ' can' : '');
     const sh = $('shape').value;
     if (p) {
-      const t =
-        sh === 'letters'
-          ? p.type.toUpperCase()
-          : sh === 'outline'
-            ? { p: '♙', n: '♘', b: '♗', r: '♖', q: '♕', k: '♔' }[p.type] + '\uFE0E'
-            : ICON[p.type];
-      e.innerHTML = sh === 'coins' ? '<span><i>' + t + '</i></span>' : '<span>' + t + '</span>';
-      if (sh === 'lichess' || sh === 'merida')
-        e.innerHTML =
-          '<img alt="" draggable="false" src="' +
-          (sh === 'merida' ? MERIDA : SVG)[p.color + p.type] +
-          '">';
+      e.innerHTML =
+        '<img alt="" draggable="false" src="' + (sh === 'merida' ? MERIDA : SVG)[p.color + p.type] + '">';
       e.classList.add(sh);
     }
     e.setAttribute('aria-label', s + (p ? ' ' + p.color + ' ' + p.type : ''));
@@ -3052,14 +3042,11 @@ document.addEventListener('pointerup', (e) => {
   paint();
 });
 // --- Settings, saved in this browser ---
-const IDS = ['pieces', 'size', 'colors', 'hi', 'theme', 'hints', 'shape', 'sound'];
+const IDS = ['size', 'colors', 'hi', 'theme', 'hints', 'shape', 'sound'];
 function apply() {
   const root = document.documentElement,
     set = (k, v) => root.style.setProperty(k, v);
-  const [w, b] = $('pieces').value.split(','),
-    [l, d] = $('colors').value.split(',');
-  set('--pw', w);
-  set('--pb', b);
+  const [l, d] = $('colors').value.split(',');
   set('--light', l);
   set('--dark', d);
   set('--hi', $('hi').value);
@@ -3076,6 +3063,8 @@ function apply() {
 }
 try {
   const v = JSON.parse(localStorage.getItem('schess2'));
+  // older saves began with the removed piece colour
+  if (v?.length === 8) v.shift();
   if (v)
     IDS.forEach(
       (i, n) => v[n] !== undefined && (i === 'hints' ? ($(i).checked = v[n]) : ($(i).value = v[n])),
@@ -3544,8 +3533,7 @@ $('gear').onclick = () => {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (!a) return;
     if (!(net && a === 'rematch')) d.close(); // stay open while waiting for the friend
-    if (a === 'new') newGame();
-    else if (a !== 'x') $(a).click();
+    if (a !== 'x') $(a).click();
   };
   // Covers each king's square, then shrinks into the corner as the box opens.
   let endedAt = 0;
@@ -3573,16 +3561,6 @@ $('gear').onclick = () => {
       if ([...el.parentNode.children].indexOf(el) < 8) mark.classList.add('top');
       el.append(mark);
     }
-  }
-  // same time control again: a new link for a friend, or a new bot game
-  function newGame() {
-    const t = $('time').value;
-    if (!net) return $(me === 'w' ? 'asW' : 'asB').onclick();
-    if (conn?.open) conn.send({ t: 'bye' });
-    setTimeout(() => {
-      $('ftime').value = inc ? t + '+' + inc : t;
-      $('create').onclick();
-    }, 150);
   }
   // How the game ended, from your side.
   function outcome() {
@@ -3623,39 +3601,12 @@ $('gear').onclick = () => {
     repeat: ['By repetition'],
     fifty: ['By the 50-move rule'],
   };
-  const DRAWS = {
-    agreed: 'You both agreed to share the point.',
-    stalemate: 'Stalemate! No legal move, but no check either.',
-    material: 'Neither side had enough pieces left to checkmate.',
-    repeat: 'The same position came up three times.',
-    fifty: 'Fifty moves passed with no capture or pawn move.',
-  };
   // A comment that fits the game, made sharper once the moves are analysed.
-  function comment({ result, how }, n) {
-    if (result === 'draw') return DRAWS[how];
-    const moveCount = Math.ceil(game.history().length / 2);
-    if (n) {
-      const some = (x, word) => x + ' ' + word + (x > 1 ? 's' : '');
-      if (result === 'win') {
-        if (n.great) return 'You found ' + some(n.great, 'great move') + '. Take a look!';
-        if (!n.blunder && !n.mistake) return 'A clean win with no mistakes or blunders.';
-        if (n.blunder) return 'You won despite ' + some(n.blunder, 'blunder') + '. See what you got away with.';
-      } else {
-        if (n.blunder) return some(n.blunder, 'blunder') + ' hurt you. Review shows the better moves.';
-        if (n.mistake) return some(n.mistake, 'mistake') + ' made the difference. You can fix that.';
-        return 'You played solidly. Your opponent was just a bit better.';
-      }
-    }
-    if (how === 'mate' && moveCount <= 15)
-      return result === 'win'
-        ? `A quick checkmate in ${moveCount} moves!`
-        : `Mated in ${moveCount} moves. Watch your king early on.`;
-    return WORDS[how][result === 'win' ? 1 : 2];
-  }
   // Rating kept in this browser (Elo system).
   let rated = null; // the change for the current game, once counted
   const begun = start;
   start = function (c) {
+    forfeit();
     rated = null;
     helped = false;
     begun(c);
@@ -3666,18 +3617,116 @@ $('gear').onclick = () => {
     const old = myRating();
     if (rated !== null) return [old, rated];
     rated = 0;
+    judging = false;
+    store('schess-open', null);
     // not counted: hardly any moves, or a bot game with hints or takebacks
     if (game.history().length < 2 || (!net && helped)) return [old, 0];
     const other = net ? friendRating : Math.max(100, +$('level').value),
       score = { win: 1, draw: 0.5, loss: 0 }[result],
       next = Math.max(100, Math.round(old + 32 * (score - 1 / (1 + 10 ** ((other - old) / 400)))));
     rated = next - old;
-    try {
-      localStorage.setItem('schess-rating', next);
-    } catch (e) {}
+    store('schess-rating', next);
+    // games of 10 or more moves (both sides) are also judged on how they were played
+    if (game.history().length >= 10) {
+      judging = true;
+      judge(old, other, score);
+    }
     return [next, rated];
   }
-  let shownEnd = null;
+  // Leaving a rated game before it ends counts as a loss.
+  const store = (k, v) => {
+    try {
+      if (v === undefined) return localStorage.getItem(k);
+      if (v === null) localStorage.removeItem(k);
+      else localStorage.setItem(k, v);
+    } catch (e) {}
+    return null;
+  };
+  const eloChange = (old, other, score) =>
+    32 * (score - 1 / (1 + 10 ** ((other - old) / 400)));
+  function forfeit() {
+    const other = +store('schess-open');
+    if (!other) return;
+    store('schess-open', null);
+    const old = myRating();
+    store('schess-rating', Math.max(100, Math.round(old + eloChange(old, other, 0))));
+  }
+  forfeit();
+  $('back').addEventListener('click', forfeit);
+  // Average move accuracy (0 to 100) of one colour, from a quick engine check.
+  function accuracy(moves, colour) {
+    return new Promise((done) => {
+      const engine = new Worker('engine.js'),
+        p = new Chess(),
+        wins = [];
+      let i = 0,
+        cp = 0;
+      const end = (value) => {
+        engine.terminate();
+        done(value);
+      };
+      const next = () => {
+        while (i <= moves.length) {
+          if (!p.game_over()) {
+            engine.postMessage('position fen ' + p.fen());
+            return engine.postMessage('go depth 12');
+          }
+          take(p.in_checkmate() ? -10000 : 0);
+        }
+        const list = [];
+        moves.forEach((m, n) => {
+          if ((n % 2 ? 'b' : 'w') !== colour) return;
+          const loss = Math.max(0, (wins[n] - wins[n + 1]) * (colour === 'w' ? 1 : -1));
+          list.push(Math.max(0, Math.min(100, 103.17 * Math.exp(-4.354 * loss) - 3.17)));
+        });
+        end(list.reduce((s, x) => s + x, 0) / list.length);
+      };
+      // score is for the side to move; stored as White's winning chance
+      const take = (score) => {
+        wins.push(1 / (1 + Math.exp(-0.00368 * score * (p.turn() === 'w' ? 1 : -1))));
+        if (i < moves.length) p.move(moves[i]);
+        i++;
+      };
+      engine.onerror = () => end(null);
+      engine.onmessage = (e) => {
+        const s = String(e.data),
+          m = s.match(/score (cp|mate) (-?\d+)/);
+        if (m && !/bound/.test(s)) cp = m[1] === 'cp' ? +m[2] : +m[2] > 0 ? 9999 : -9999;
+        if (s.startsWith('bestmove')) {
+          take(cp);
+          next();
+        }
+      };
+      next();
+    });
+  }
+  // Half the usual result points, plus or minus points for how well you played.
+  async function judge(old, other, score) {
+    const moves = game.history(),
+      colour = me,
+      game1 = shownEnd;
+    const acc = await accuracy(moves, colour);
+    if (acc === null) return;
+    const expected = Math.min(85, 55 + old / 60),
+      change = Math.max(-30, Math.min(30,
+        Math.round(eloChange(old, other, score) / 2 + (acc - expected) * 0.8))),
+      // replace the result-only points that were counted when the game ended
+      provisional = Math.max(100, Math.round(old + eloChange(old, other, score))),
+      next = Math.max(100, myRating() + old + change - provisional);
+    store('schess-rating', next);
+    if (shownEnd === game1) {
+      rated = next - old;
+      showRating(next, rated);
+    }
+  }
+  function showRating(rating, change) {
+    $('endrating').textContent = rating;
+    const c = $('endchange');
+    c.textContent = change === null ? '…' : (change > 0 ? '+' : '') + change;
+    c.className = change > 0 ? 'up' : change < 0 ? 'down' : '';
+  }
+  let shownEnd = null,
+    judging = false;
   function stats(counts) {
     const mine = counts?.[me],
       kinds =
@@ -3690,25 +3739,16 @@ $('gear').onclick = () => {
           `<div class="${k}"><span><i>${icon}</i>${mine ? mine[k] || 0 : counts === null ? '–' : '…'}</span>${name}</div>`,
       )
       .join('');
-    const say = comment(shownEnd, mine);
-    $('endsay').textContent = say.replace(/[Yy]our (friend|opponent)/g, rivalName);
   }
   window.onReview = (counts) => {
     if (shownEnd) stats(counts);
   };
   function fill() {
     const end = (shownEnd = outcome()),
-      [rating, change] = rate(end.result),
-      t = +$('time').value;
+      [rating, change] = rate(end.result);
     d.querySelector('h2').textContent = { win: '🏆 You Won!', loss: 'You Lost', draw: 'Draw' }[end.result];
     $('endhow').textContent = WORDS[end.how][0].replace('Opponent', rivalName());
-    $('endrating').textContent = rating;
-    const c = $('endchange');
-    c.textContent = (change > 0 ? '+' : '') + change;
-    c.className = change > 0 ? 'up' : change < 0 ? 'down' : '';
-    d.querySelector('[data-a=new]').textContent = !t
-      ? 'New game'
-      : 'New ' + (inc ? t + ' + ' + inc : t + ' min');
+    showRating(rating, judging ? null : change);
     stats(undefined);
     paintRematch();
   }
@@ -3723,6 +3763,11 @@ $('gear').onclick = () => {
       !!(over || game.game_over()) &&
       game.history().length > 0;
     const fresh = done && !shown;
+    if (playing && !done && !window.viewing && !window.puzzle && game.history().length >= 2) {
+      if (!net && helped) store('schess-open', null);
+      else if (rated === null)
+        store('schess-open', net ? friendRating : Math.max(100, +$('level').value));
+    }
     if (fresh) endedAt = Date.now();
     if (!done && d.open) d.close();
     if (done !== shown) paintRematch();

@@ -63,29 +63,6 @@ header button {
   gap: 10px;
   width: 290px;
 }
-.sq span {
-  display: block;
-  pointer-events: none;
-}
-.coins span {
-  width: 0.92em;
-  height: 0.92em;
-  margin: auto;
-  border-radius: 50%;
-  border: 0.04em solid currentColor;
-  display: grid;
-  place-items: center;
-  box-sizing: border-box;
-}
-.coins span i {
-  font-style: normal;
-  font-size: 0.65em;
-}
-.letters span {
-  font:
-    700 0.75em system-ui,
-    sans-serif;
-}
 #settings label {
   display: flex;
   justify-content: space-between;
@@ -122,16 +99,10 @@ main {
   aspect-ratio: 1;
   min-width: 0;
   cursor: pointer;
-  color: var(--pb, #000);
+  color: #000;
 }
 .sq.d {
   background: var(--dark);
-}
-.sq.w {
-  color: var(--pw, #fff);
-  text-shadow:
-    0 0 2px #000,
-    0 0 2px #000;
 }
 .sq.last {
   background: var(--hi);
@@ -142,7 +113,7 @@ main {
 .sq.can {
   background-image: radial-gradient(circle, rgba(20, 85, 30, 0.6) 19%, transparent 20%);
 }
-.sq.can:has(img, span) {
+.sq.can:has(img) {
   background-image: radial-gradient(circle, transparent 68%, rgba(20, 85, 30, 0.55) 69%);
 }
 .sq img {
@@ -927,13 +898,6 @@ label.stack {
 }
 #endchange.down {
   color: #ff7b7b;
-}
-#endsay {
-  background: #fff;
-  color: #222;
-  border-radius: 10px;
-  padding: 10px 14px;
-  text-align: left;
 }
 #endstats {
   display: grid;
