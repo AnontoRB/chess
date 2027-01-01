@@ -3536,18 +3536,31 @@ $('gear').onclick = () => {
     if (a !== 'x') $(a).click();
   };
   // Covers each king's square, then shrinks into the corner as the box opens.
-  let endedAt = 0;
+  let markKey = '',
+    markedAt = 0;
+  // Marks the kings on any checkmate (games, puzzles and replays), and when a game ends another way.
   function markKings() {
-    if (!shownEnd || shownEnd.result === 'draw' || view !== null) return;
+    const mate = view === null && game.in_checkmate(),
+      ended = view === null && shownEnd && shownEnd.result !== 'draw';
+    if (!mate && !ended) {
+      markKey = '';
+      return;
+    }
     const other = me === 'w' ? 'b' : 'w',
-      winner = shownEnd.result === 'win' ? me : other,
+      winner = mate ? (game.turn() === 'w' ? 'b' : 'w') : shownEnd.result === 'win' ? me : other,
+      how = mate ? 'mate' : shownEnd.how,
       [icon, word] = {
         mate: ['#', 'Checkmate'],
         time: ['⏱\uFE0E', 'Time out'],
         resign: ['⚑\uFE0E', 'Resigned'],
         left: ['⚑\uFE0E', 'Left'],
         link: ['⚑\uFE0E', 'Disconnected'],
-      }[shownEnd.how];
+      }[how];
+    // start the animation once for each new ending
+    if (markKey !== game.fen() + how) {
+      markKey = game.fen() + how;
+      markedAt = Date.now();
+    }
     for (const el of $('board').querySelectorAll('.sq')) {
       const p = game.get(el.dataset.s);
       if (p?.type !== 'k') continue;
@@ -3555,8 +3568,8 @@ $('gear').onclick = () => {
         mark = document.createElement('u');
       mark.className = 'fin ' + (won ? 'win' : 'lose');
       // carries on from where it was if the board is redrawn
-      mark.style.setProperty('--ago', endedAt - Date.now() + 'ms');
-      mark.innerHTML = `<i>${won ? '♛\uFE0E' : icon}</i><em>${won ? 'Winner' : word}</em>`;
+      mark.style.setProperty('--ago', markedAt - Date.now() + 'ms');
+      mark.innerHTML = `<i>${won ? '★' : icon}</i><em>${won ? 'Winner' : word}</em>`;
       // on the top row the word goes under the square, so it isn't cut off
       if ([...el.parentNode.children].indexOf(el) < 8) mark.classList.add('top');
       el.append(mark);
@@ -3768,7 +3781,6 @@ $('gear').onclick = () => {
       else if (rated === null)
         store('schess-open', net ? friendRating : Math.max(100, +$('level').value));
     }
-    if (fresh) endedAt = Date.now();
     if (!done && d.open) d.close();
     if (done !== shown) paintRematch();
     shown = done;
