@@ -924,3 +924,44 @@ label.stack {
 #endstats .blunder {
   color: #ff7b7b;
 }
+/* move rating on the piece */
+.sq {
+  position: relative;
+}
+.sq .badge {
+  position: absolute;
+  top: 2%;
+  right: 2%;
+  width: 38%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: bold 2cqw/1 sans-serif;
+  color: #fff;
+  text-shadow: none;
+  box-shadow: 0 1px 3px #0008;
+  pointer-events: none;
+}
+#rvgraph {
+  overflow: visible;
+}
+#rvgraph {
+  box-sizing: border-box;
+  border: 1px solid #555;
+}
+/* saved games list */
+#hist .b span,
+#hist .b small {
+  display: block;
+}
+#hist .b small {
+  opacity: 0.7;
+  font-weight: normal;
+}
+#hist .win {
+  color: #3fae4a;
+}
+#hist .lose {
+  color: #e05252;
+}

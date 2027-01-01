@@ -1828,6 +1828,39 @@ async function sound(capture) {
     console.warn(e);
   }
 }
+// Check, checkmate and wrong-square sounds, made in the browser (no files needed).
+function fx(kind) {
+  if (!$('sound').value) return;
+  try {
+    ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+    ac.resume();
+    // [pitch, start, length] of each note
+    const [wave, notes] = {
+      check: ['triangle', [[880, 0, 0.12], [1175, 0.13, 0.2]]],
+      mate: ['triangle', [[523, 0, 0.18], [659, 0.16, 0.18], [784, 0.32, 0.18], [1047, 0.48, 0.5]]],
+      illegal: ['square', [[160, 0, 0.09], [120, 0.11, 0.16]]],
+    }[kind];
+    for (const [pitch, at, length] of notes) {
+      const o = ac.createOscillator(),
+        g = ac.createGain(),
+        t = ac.currentTime + at;
+      o.type = wave;
+      o.frequency.value = pitch;
+      g.gain.setValueAtTime(kind === 'illegal' ? 0.12 : 0.25, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + length);
+      o.connect(g).connect(ac.destination);
+      o.start(t);
+      o.stop(t + length);
+    }
+  } catch (e) {
+    console.warn(e);
+  }
+}
+function moveSound(san) {
+  if (san.includes('#')) fx('mate');
+  else if (san.includes('+')) fx('check');
+  else sound(san.includes('x'));
+}
 // Text symbols and point values for each piece type.
 const ICON = { p: '♟\uFE0E', n: '♞', b: '♝', r: '♜', q: '♛', k: '♚' };
 const VAL = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 0 };
@@ -1862,7 +1895,7 @@ function draw() {
     h.slice(0, view).forEach((m) => pos.move(m));
     lm = h[view - 1];
   }
-  const can = sel ? game.moves({ square: sel, verbose: true }).map((m) => m.to) : [];
+  const can = sel ? legal(sel).map((m) => m.to) : [];
   for (let i = 0; i < 64; i++) {
     const j = (me === 'w') !== flip ? i : 63 - i,
       r = Math.floor(j / 8),
@@ -1944,7 +1977,7 @@ function draw() {
       .map(([t, n]) => ICON[t].repeat(Math.max(0, n)))
       .join('');
   $('taken').textContent = 'You took: ' + lost(me === 'w' ? 'b' : 'w') + '\nBot took: ' + lost(me);
-  if (h.length > heard) sound(h[h.length - 1].includes('x'));
+  if (h.length > heard) moveSound(h[h.length - 1]);
   heard = h.length;
   if (typeof arrows !== 'undefined') paint();
   showClock();
@@ -1953,16 +1986,22 @@ function draw() {
 // A square was tapped: select a piece or make a move.
 function click(s) {
   if (!playing && game.get(s)?.color === 'w') start('w');
-  if (!playing || over || view !== null || game.turn() !== me || game.game_over()) return;
+  if (!playing || over || view !== null || game.game_over()) return;
   if (lost) return; // waiting for the friend to reconnect
   tick();
   if (over) return;
   const p = game.get(s);
+  // your own pieces can be selected on either turn, to see where they can go
   if (p && p.color === me) {
     sel = s;
     return draw();
   }
   if (!sel) return;
+  if (game.turn() !== me) {
+    sel = null;
+    fx('illegal');
+    return draw();
+  }
   const m = game.move({ from: sel, to: s, promotion: $('promo').value });
   sel = null;
   if (m && net) {
@@ -1981,7 +2020,20 @@ function click(s) {
     clock[me] += inc * 1000;
     draw();
     botTurn();
-  } else draw();
+  } else {
+    fx('illegal');
+    draw();
+  }
+}
+// Where the piece on a square could move, even when it is the other side's turn.
+function legal(square) {
+  const p = game.get(square);
+  if (!p) return [];
+  if (p.color === game.turn()) return game.moves({ square, verbose: true });
+  const f = game.fen().split(' ');
+  f[1] = p.color;
+  f[3] = '-';
+  return new Chess(f.join(' ')).moves({ square, verbose: true });
 }
 // score from the side to move
 // --- Bot ---
@@ -2137,7 +2189,7 @@ setInterval(tick, 200);
 function go(n) {
   const len = game.history().length;
   n = Math.max(0, Math.min(len, n));
-  if (n && n !== (view ?? len)) sound(game.history()[n - 1].includes('x'));
+  if (n && n !== (view ?? len)) moveSound(game.history()[n - 1]);
   view = n === len ? null : n;
   sel = null;
   draw();
@@ -2242,6 +2294,7 @@ document.onpointerup = (e) => {
     return click(to);
   const bad = $('board').querySelector('[data-s=' + to + ']');
   bad.classList.add('bad');
+  fx('illegal');
   setTimeout(() => bad.classList.remove('bad'), 600);
   $('status').textContent = game.turn() === me ? 'Illegal move' : 'Wait for your turn';
 };
@@ -3202,14 +3255,37 @@ $('gear').onclick = () => {
       '</p>';
     const W = 100 / R.list.length,
       y = (i) => 40 - 40 * win(R.ev[i].cp);
+    if (cur) {
+      const [icon, colour, name] = TAG[cur.tag],
+        badge = document.createElement('b');
+      badge.className = 'badge';
+      badge.textContent = icon;
+      badge.title = name;
+      badge.style.background = colour;
+      const to = game.history({ verbose: true })[n - 1].to;
+      $('board').querySelector('[data-s=' + to + ']')?.append(badge);
+    }
+    // a dot for every move that was far better or worse than normal
+    const dots = R.list
+      .map((m, i) => {
+        if (m.tag === 'good' || m.tag === 'excellent') return '';
+        const at = 'x1="' + (i + 1) * W + '" y1="' + y(i + 1) + '"';
+        return (
+          '<line ' + at + ' ' + at.replace('x1', 'x2').replace('y1', 'y2') +
+          ' stroke="' + TAG[m.tag][1] +
+          '" stroke-width="8" stroke-linecap="round" vector-effect="non-scaling-stroke"/>'
+        );
+      })
+      .join('');
     g.innerHTML =
       '<path fill="#fff" d="M0 40 ' +
       R.ev.map((_, i) => 'L' + i * W + ' ' + y(i)).join(' ') +
-      ' L100 40Z"/><line x1="' +
+      ' L100 40Z"/><line x1="0" x2="100" y1="20" y2="20" stroke="#999" stroke-width="1" vector-effect="non-scaling-stroke"/><line x1="' +
       n * W +
       '" x2="' +
       n * W +
-      '" y1="0" y2="40" stroke="#e8862e" stroke-width="2" vector-effect="non-scaling-stroke"/>';
+      '" y1="0" y2="40" stroke="#e8862e" stroke-width="2" vector-effect="non-scaling-stroke"/>' +
+      dots;
     arrows = cur?.best ? [[cur.best.from, cur.best.to, '#5a9e3a']] : [];
     paint();
   }
@@ -3424,6 +3500,8 @@ $('gear').onclick = () => {
     rated = null;
     helped = false;
     begun(c);
+    // ratings as they stood when this game began, for the saved games list
+    window.startElo = { me: myRating(), bot: Math.max(100, +$('level').value) };
   };
   function rate(result) {
     const old = myRating();
@@ -4203,18 +4281,18 @@ function puzzleTools(Chess) {
   document.body.prepend(scene);
   const grid = make('<div id="skins" role="group" aria-label="Website theme"></div>');
   $('settings').prepend(grid);
-  let chosen = 'midnight';
+  let chosen = ''; // Classic
   try {
-    const v = localStorage.getItem('schess-skin2') ?? localStorage.getItem('schess-skin');
-    if (v !== null && v in NAMES && (v || localStorage.getItem('schess-skin2') !== null))
-      chosen = v;
+    // a new key, so everyone starts on Classic once
+    const v = localStorage.getItem('schess-skin3');
+    if (v !== null && v in NAMES) chosen = v;
   } catch (e) {}
   function skin(k) {
     document.documentElement.dataset.skin = k;
     scene.innerHTML = art(k);
     [...grid.children].forEach((b) => b.setAttribute('aria-pressed', b.dataset.skinPick === k));
     try {
-      localStorage.setItem('schess-skin2', k);
+      localStorage.setItem('schess-skin3', k);
     } catch (e) {}
   }
   Object.entries(NAMES).forEach(([k, name]) => {
@@ -4314,16 +4392,17 @@ function puzzleTools(Chess) {
     all.forEach((g) => {
       const b = document.createElement('button');
       b.className = 'b';
-      b.textContent =
-        g.date +
-        ' · vs ' +
-        g.opp +
-        ' (' +
-        (g.me === 'w' ? 'White' : 'Black') +
-        ') · ' +
-        Math.ceil(g.moves.length / 2) +
-        ' moves — ' +
-        g.result;
+      const [word, kind] = /You win|You won|Friend resigned/.test(g.result)
+        ? ['Win', 'win']
+        : /Draw/i.test(g.result)
+          ? ['Draw', '']
+          : /You (lost|resigned)|wins/.test(g.result)
+            ? ['Lose', 'lose']
+            : ['Unfinished', ''];
+      // games saved before this change have no ratings
+      b.innerHTML =
+        `<span>(${g.opp === 'Friend' ? 'Friend' : 'Bot'}) <b class="${kind}">${word}</b></span>` +
+        `<small>You ${+g.myElo || '—'} · ${g.opp === 'Friend' ? 'Friend' : 'Bot'} ${+g.oppElo || '—'}</small>`;
       b.onclick = () => open(g);
       hist.append(b);
     });
@@ -4341,6 +4420,8 @@ function puzzleTools(Chess) {
               opp: net ? 'Friend' : 'Bot',
               me,
               result,
+              myElo: window.startElo?.me,
+              oppElo: net ? friendRating : window.startElo?.bot,
               moves: game.history(),
               times,
             },
