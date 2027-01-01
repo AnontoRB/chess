@@ -2170,7 +2170,7 @@ $('rematch').onclick = () => {
   if (!net) return start(me === 'w' ? 'b' : 'w');
   if (running() || asked || friendGone || !conn?.open) return;
   asked = true;
-  conn.send({ t: 'rematch' });
+  conn.send({ t: 'rematch', rating: myRating() });
   rematch();
 };
 $('vsbot').onclick = () => {
@@ -2524,6 +2524,8 @@ function wire(c) {
     alive = Date.now();
     if (d.t === 'start') {
       key = d.key;
+      friendRating = d.rating || 400;
+      c.send({ t: 'rating', rating: myRating() });
       hostId = c.peer;
       clearTimeout(later);
       retry = null;
@@ -2534,7 +2536,9 @@ function wire(c) {
       begin(d.color);
     }
     if (!net) return;
+    if (d.t === 'rating') friendRating = d.rating;
     if (d.t === 'rematch' && !running()) {
+      friendRating = d.rating || friendRating;
       theyAsked = true;
       return rematch();
     }
@@ -2605,6 +2609,17 @@ function begin(c) {
   $('draw2').hidden = false;
   paintRematch();
 }
+// --- Your rating, and your friend's ---
+var friendRating = 400,
+  helped = false; // a hint or takeback was used
+function myRating() {
+  try {
+    return +localStorage.getItem('schess-rating') || 400;
+  } catch (e) {
+    return 400;
+  }
+}
+['undo', 'hint'].forEach((i) => $(i).addEventListener('click', () => (helped = true)));
 // --- Rematch with the same friend, or switch to the bot ---
 let asked = false,
   theyAsked = false,
@@ -2640,6 +2655,30 @@ function paintRematch() {
   [$('vsbot'), $('end1').querySelector('[data-a=vsbot]')].forEach((b) => (b.hidden = !ended));
 }
 const PEER_LIB = 'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js';
+// A relay (TURN) server carries the game when two networks can't reach each other
+// directly, for example mobile data to Wi-Fi. The username and password come from
+// the expressturn.com dashboard (use its copy buttons if you refresh them).
+const TURN_USER = '000000002114215852';
+const TURN_PASS = '8kE6so6gPaNO6k5Dpq/VfGFppIY=';
+const PEER_OPTIONS =
+  TURN_USER && TURN_PASS
+    ? {
+        config: {
+          iceServers: [
+            { urls: ['stun:stun.l.google.com:19302', 'stun:free.expressturn.com:3478'] },
+            {
+              urls: [
+                'turn:free.expressturn.com:3478',
+                'turn:free.expressturn.com:3478?transport=tcp',
+              ],
+              username: TURN_USER,
+              credential: TURN_PASS,
+            },
+          ],
+          sdpSemantics: 'unified-plan',
+        },
+      }
+    : {}; // empty: PeerJS uses its own public servers
 let wanted = 0; // raised by leave(), so a cancelled game does not start after loading
 function open_(onOpen, id, onConn) {
   if (!window.Peer) {
@@ -2652,7 +2691,7 @@ function open_(onOpen, id, onConn) {
       });
     return;
   }
-  const mine = (peer = id ? new Peer(id) : new Peer());
+  const mine = (peer = new Peer(id, PEER_OPTIONS));
   mine.on('open', (i) => {
     if (peer === mine) onOpen(i);
   });
@@ -2731,7 +2770,7 @@ function host(game_) {
         inc = i;
         key = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
         hostId = null;
-        c.send({ t: 'start', color: mine === 'w' ? 'b' : 'w', time: m, inc: i, key });
+        c.send({ t: 'start', color: mine === 'w' ? 'b' : 'w', time: m, inc: i, key, rating: myRating() });
         forget();
         waiting();
         $('dlg').close();
@@ -2961,6 +3000,7 @@ $('gear').onclick = () => {
 (() => {
   // Symbol, colour and name for each move rating.
   const TAG = {
+    great: ['!', '#5b8bb5', 'Great'],
     best: ['★', '#6a9f3a', 'Best'],
     excellent: ['✓', '#6a9f3a', 'Excellent'],
     good: ['✓', '#7d8f86', 'Good'],
@@ -2987,7 +3027,8 @@ $('gear').onclick = () => {
   // Asks the engine to rate one position.
   function ask(fen) {
     return new Promise((res, rej) => {
-      let cp = 0;
+      let cp = 0,
+        second = null;
       const t = setTimeout(() => rej(Error('timeout')), 30000);
       worker.onerror = (e) => {
         clearTimeout(t);
@@ -2996,10 +3037,19 @@ $('gear').onclick = () => {
       worker.onmessage = (e) => {
         const s = String(e.data),
           m = s.match(/score (cp|mate) (-?\d+)/);
-        if (m) cp = m[1] === 'cp' ? +m[2] : (+m[2] > 0 ? 1 : -1) * (10000 - Math.abs(m[2]));
+        if (m) {
+          const v = m[1] === 'cp' ? +m[2] : (+m[2] > 0 ? 1 : -1) * (10000 - Math.abs(m[2]));
+          if (/ multipv 2 /.test(s)) second = v;
+          else cp = v;
+        }
         if (s.startsWith('bestmove')) {
           clearTimeout(t);
-          res({ cp: fen.split(' ')[1] === 'w' ? cp : -cp, best: s.split(' ')[1] });
+          const side = fen.split(' ')[1] === 'w' ? 1 : -1;
+          res({
+            cp: cp * side,
+            second: second === null ? null : second * side,
+            best: s.split(' ')[1],
+          });
         }
       };
       worker.postMessage('position fen ' + fen);
@@ -3009,7 +3059,8 @@ $('gear').onclick = () => {
   // Turns an engine score into a winning chance from 0 to 1.
   const win = (cp) => 1 / (1 + Math.exp(-0.00368 * cp));
   // Rates every move of the finished game.
-  async function review() {
+  // quiet: run in the background for the result box, without moving the board
+  async function review(quiet) {
     stop();
     const id = run,
       k = key(),
@@ -3025,6 +3076,7 @@ $('gear').onclick = () => {
       worker = new Worker(
         URL.createObjectURL(new Blob([window.ENGINE_SOURCE], { type: 'text/javascript' })),
       );
+      worker.postMessage('setoption name MultiPV value 2');
       for (let i = 0; i <= moves.length; i++) {
         $('rvout').textContent = 'Analysing… ' + i + '/' + moves.length;
         ev.push(
@@ -3042,6 +3094,7 @@ $('gear').onclick = () => {
       stop();
       $('rvout').textContent = 'Review failed. Reload the page and try again.';
       $('rvgo').hidden = false;
+      window.onReview?.(null);
       return;
     }
     worker.terminate();
@@ -3055,8 +3108,15 @@ $('gear').onclick = () => {
         bm = best && b.move({ from: best.slice(0, 2), to: best.slice(2, 4), promotion: best[4] });
       const loss = Math.max(0, (win(ev[i].cp) - win(ev[i + 1].cp)) * (m.color === 'w' ? 1 : -1));
       const isBest = best === m.from + m.to + (m.promotion || '');
+      // great: the only good move, and not just taking a piece back
+      const recapture = i && moves[i - 1].captured && moves[i - 1].to === m.to;
+      const onlyMove =
+        ev[i].second != null &&
+        (win(ev[i].cp) - win(ev[i].second)) * (m.color === 'w' ? 1 : -1) >= 0.2;
       const tag = isBest
-        ? 'best'
+        ? onlyMove && !recapture
+          ? 'great'
+          : 'best'
         : loss < 0.02
           ? 'excellent'
           : loss < 0.05
@@ -3073,8 +3133,11 @@ $('gear').onclick = () => {
       q.move(m);
       return { tag, best: isBest ? null : bm };
     });
+    const wanted = !quiet || R.wanted;
     R = { key: k, ev, list, acc, count };
-    go(0);
+    window.onReview?.(count);
+    if (wanted) go(0);
+    else draw();
   }
   // Shows the results, graph and best-move arrow.
   function ui() {
@@ -3150,7 +3213,14 @@ $('gear').onclick = () => {
     arrows = cur?.best ? [[cur.best.from, cur.best.to, '#5a9e3a']] : [];
     paint();
   }
-  $('rvgo').onclick = review;
+  $('rvgo').onclick = () => {
+    if (R?.list) go(0);
+    else if (R?.busy) R.wanted = true;
+    else review();
+  };
+  window.quietReview = () => {
+    if (!R) review(true);
+  };
   [...$('rvnav').children].forEach(
     (x, i) => (x.onclick = () => go((view ?? game.history().length) + (i ? 1 : -1))),
   );
@@ -3263,11 +3333,147 @@ $('gear').onclick = () => {
   const d = $('end1');
   let shown = false;
   d.onclick = (e) => {
-    const a = e.target.dataset.a;
+    const a = e.target.closest('[data-a]')?.dataset.a;
     if (!a) return;
     if (!(net && a === 'rematch')) d.close(); // stay open while waiting for the friend
-    if (a !== 'x') $(a).click();
+    if (a === 'new') newGame();
+    else if (a !== 'x') $(a).click();
   };
+  // same time control again: a new link for a friend, or a new bot game
+  function newGame() {
+    const t = $('time').value;
+    if (!net) return $(me === 'w' ? 'asW' : 'asB').onclick();
+    if (conn?.open) conn.send({ t: 'bye' });
+    setTimeout(() => {
+      $('ftime').value = inc ? t + '+' + inc : t;
+      $('create').onclick();
+    }, 150);
+  }
+  // How the game ended, from your side.
+  function outcome() {
+    if (!over) {
+      if (game.in_checkmate())
+        return { result: game.turn() === me ? 'loss' : 'win', how: 'mate' };
+      const how = game.in_stalemate()
+        ? 'stalemate'
+        : game.insufficient_material()
+          ? 'material'
+          : game.in_threefold_repetition()
+            ? 'repeat'
+            : 'fifty';
+      return { result: 'draw', how };
+    }
+    const result = /You win|You won/.test(over) ? 'win' : /Draw/i.test(over) ? 'draw' : 'loss';
+    const how = /time/i.test(over)
+      ? 'time'
+      : /resigned/.test(over)
+        ? 'resign'
+        : /left the game/.test(over)
+          ? 'left'
+          : /reconnect|connection/.test(over)
+            ? 'link'
+            : 'agreed';
+    return { result, how };
+  }
+  // [reason under the title, comment when you win, comment when you lose]
+  const WORDS = {
+    mate: ['By checkmate', 'Checkmate! You finished the job.', 'You got checkmated. Check how the attack began.'],
+    time: ['On time', 'You managed the clock better.', 'The clock beat you. Try moving faster in simple positions.'],
+    resign: ['By resignation', 'Your opponent gave up. Strong play!', 'You resigned. See where it started to go wrong.'],
+    left: ['Opponent left the game', 'Your friend left, so the point is yours.', ''],
+    link: ['Connection lost', "Your friend didn't come back in time.", 'Your connection dropped for too long.'],
+    agreed: ['By agreement'],
+    stalemate: ['By stalemate'],
+    material: ['Insufficient material'],
+    repeat: ['By repetition'],
+    fifty: ['By the 50-move rule'],
+  };
+  const DRAWS = {
+    agreed: 'You both agreed to share the point.',
+    stalemate: 'Stalemate! No legal move, but no check either.',
+    material: 'Neither side had enough pieces left to checkmate.',
+    repeat: 'The same position came up three times.',
+    fifty: 'Fifty moves passed with no capture or pawn move.',
+  };
+  // A comment that fits the game, made sharper once the moves are analysed.
+  function comment({ result, how }, n) {
+    if (result === 'draw') return DRAWS[how];
+    const moveCount = Math.ceil(game.history().length / 2);
+    if (n) {
+      const some = (x, word) => x + ' ' + word + (x > 1 ? 's' : '');
+      if (result === 'win') {
+        if (n.great) return 'You found ' + some(n.great, 'great move') + '. Take a look!';
+        if (!n.blunder && !n.mistake) return 'A clean win with no mistakes or blunders.';
+        if (n.blunder) return 'You won despite ' + some(n.blunder, 'blunder') + '. See what you got away with.';
+      } else {
+        if (n.blunder) return some(n.blunder, 'blunder') + ' hurt you. Review shows the better moves.';
+        if (n.mistake) return some(n.mistake, 'mistake') + ' made the difference. You can fix that.';
+        return 'You played solidly. Your opponent was just a bit better.';
+      }
+    }
+    if (how === 'mate' && moveCount <= 15)
+      return result === 'win'
+        ? `A quick checkmate in ${moveCount} moves!`
+        : `Mated in ${moveCount} moves. Watch your king early on.`;
+    return WORDS[how][result === 'win' ? 1 : 2];
+  }
+  // Rating kept in this browser (Elo system).
+  let rated = null; // the change for the current game, once counted
+  const begun = start;
+  start = function (c) {
+    rated = null;
+    helped = false;
+    begun(c);
+  };
+  function rate(result) {
+    const old = myRating();
+    if (rated !== null) return [old, rated];
+    rated = 0;
+    // not counted: hardly any moves, or a bot game with hints or takebacks
+    if (game.history().length < 2 || (!net && helped)) return [old, 0];
+    const other = net ? friendRating : Math.max(100, +$('level').value),
+      score = { win: 1, draw: 0.5, loss: 0 }[result],
+      next = Math.max(100, Math.round(old + 32 * (score - 1 / (1 + 10 ** ((other - old) / 400)))));
+    rated = next - old;
+    try {
+      localStorage.setItem('schess-rating', next);
+    } catch (e) {}
+    return [next, rated];
+  }
+  let shownEnd = null;
+  function stats(counts) {
+    const mine = counts?.[me],
+      kinds =
+        shownEnd.result === 'loss'
+          ? [['★', 'best', 'Best'], ['?', 'mistake', 'Mistake'], ['??', 'blunder', 'Blunder']]
+          : [['!', 'great', 'Great'], ['★', 'best', 'Best'], ['✓', 'excellent', 'Excellent']];
+    $('endstats').innerHTML = kinds
+      .map(
+        ([icon, k, name]) =>
+          `<div class="${k}"><span><i>${icon}</i>${mine ? mine[k] || 0 : counts === null ? '–' : '…'}</span>${name}</div>`,
+      )
+      .join('');
+    $('endsay').textContent = comment(shownEnd, mine);
+  }
+  window.onReview = (counts) => {
+    if (shownEnd) stats(counts);
+  };
+  function fill() {
+    const end = (shownEnd = outcome()),
+      [rating, change] = rate(end.result),
+      t = +$('time').value;
+    d.querySelector('h2').textContent = { win: '🏆 You Won!', loss: 'You Lost', draw: 'Draw' }[end.result];
+    $('endhow').textContent = WORDS[end.how][0];
+    $('endrating').textContent = rating;
+    const c = $('endchange');
+    c.textContent = (change > 0 ? '+' : '') + change;
+    c.className = change > 0 ? 'up' : change < 0 ? 'down' : '';
+    d.querySelector('[data-a=new]').textContent = !t
+      ? 'New game'
+      : 'New ' + (inc ? t + ' + ' + inc : t + ' min');
+    stats(undefined);
+    paintRematch();
+  }
   const base = draw;
   draw = function () {
     base();
@@ -3278,26 +3484,16 @@ $('gear').onclick = () => {
       playing &&
       !!(over || game.game_over()) &&
       game.history().length > 0;
-    if (done && !shown) {
-      const text =
-        over ||
-        (game.in_checkmate()
-          ? game.turn() === me
-            ? 'Checkmate. You lost.'
-            : 'Checkmate. You won!'
-          : 'Draw');
-      d.querySelector('h2').textContent = /You win|You won|Friend resigned/.test(text)
-        ? '🏆 You won!'
-        : /Draw/i.test(text)
-          ? 'Draw'
-          : 'Game over';
-      d.querySelector('p').textContent = text;
-      paintRematch();
-      d.showModal();
-    }
+    const fresh = done && !shown;
     if (!done && d.open) d.close();
     if (done !== shown) paintRematch();
     shown = done;
+    if (!done) shownEnd = null;
+    if (fresh) {
+      fill();
+      d.showModal();
+      setTimeout(window.quietReview);
+    }
   };
   addEventListener('resize', () => draw());
   draw();

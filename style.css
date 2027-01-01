@@ -854,3 +854,73 @@ label.stack {
   display: grid;
   gap: 6px;
 }
+/* result box */
+#end1 {
+  position: relative;
+}
+#endx {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  margin: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 1.1rem;
+  cursor: pointer;
+  opacity: 0.7;
+}
+#endhow {
+  opacity: 0.75;
+  margin-top: -8px;
+}
+#endelo b {
+  font-size: 1.8rem;
+}
+#endelo small {
+  display: block;
+  opacity: 0.7;
+}
+#endchange.up {
+  color: #8fce5a;
+}
+#endchange.down {
+  color: #ff7b7b;
+}
+#endsay {
+  background: #fff;
+  color: #222;
+  border-radius: 10px;
+  padding: 10px 14px;
+  text-align: left;
+}
+#endstats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+#endstats div {
+  background: var(--soft);
+  border-radius: 8px;
+  padding: 8px 2px;
+  color: #8fce5a;
+  font-size: 0.85rem;
+}
+#endstats span {
+  display: block;
+  font-size: 1.2rem;
+  font-weight: bold;
+}
+#endstats i {
+  font-style: normal;
+  margin-right: 6px;
+}
+#endstats .great {
+  color: #7fb4e6;
+}
+#endstats .mistake {
+  color: #f09a4e;
+}
+#endstats .blunder {
+  color: #ff7b7b;
+}

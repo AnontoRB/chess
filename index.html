@@ -172,12 +172,18 @@
       </aside>
     </main>
     <dialog id="end1">
+      <button id="endx" data-a="x" aria-label="Close">✕</button>
       <h2></h2>
-      <p></p>
-      <button class="b main" data-a="rvgo">★ Game Review</button
-      ><button class="b" data-a="rematch">Rematch</button
-      ><button class="b" data-a="vsbot" hidden>Play with bot</button
-      ><button class="b" data-a="x">Close</button>
+      <p id="endhow"></p>
+      <div id="endelo"><b id="endrating"></b> <span id="endchange"></span><small>Rating</small></div>
+      <p id="endsay"></p>
+      <div id="endstats"></div>
+      <button class="b main" data-a="rvgo">★ Game Review</button>
+      <div class="row">
+        <button class="b" data-a="new">New game</button
+        ><button class="b" data-a="rematch">Rematch</button>
+      </div>
+      <button class="b" data-a="vsbot" hidden>Play with bot</button>
     </dialog>
   </body>
 </html>
