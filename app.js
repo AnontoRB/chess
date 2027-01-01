@@ -1954,6 +1954,7 @@ function draw() {
 function click(s) {
   if (!playing && game.get(s)?.color === 'w') start('w');
   if (!playing || over || view !== null || game.turn() !== me || game.game_over()) return;
+  if (lost) return; // waiting for the friend to reconnect
   tick();
   if (over) return;
   const p = game.get(s);
@@ -2116,12 +2117,13 @@ function tick() {
   const now = Date.now(),
     gone = now - stamp;
   stamp = now;
+  if (lost) return; // clocks are paused while reconnecting
   if (!playing || over || game.game_over() || !+$('time').value || !game.history().length) return;
   const c = game.turn();
   clock[c] = Math.max(0, clock[c] - gone);
   if (net && !clock[c]) {
     if (c !== me) return showClock();
-    conn.send({ t: 'flag' });
+    conn.send((ending = { t: 'flag' }));
   }
   if (!clock[c]) finish(
       c === me
@@ -2350,6 +2352,7 @@ function leave() {
     history.replaceState(null, '', location.pathname + location.search);
   net = false;
   offered = false;
+  lost = ending = key = null;
   const p = peer;
   peer = conn = null;
   p?.destroy();
@@ -2385,11 +2388,127 @@ function note(text) {
   }
   if (net && !over && !game.game_over()) finish(text);
 }
+// --- Keeping the link alive ---
+// If the friend goes quiet we wait this long for them to come back.
+const GRACE = 12000,
+  QUIET = 6000; // silence that counts as a lost link
+let lost = null, // set while reconnecting
+  ending = null, // resign, flag or draw message, sent again after reconnecting
+  key = null, // secret that lets only the same friend rejoin
+  hostId = null, // set on the joining side, which does the calling
+  alive = 0, // when we last heard from the friend
+  beatAt = 0,
+  pinged = 0;
+const running = () => net && !over && !game.game_over();
+function lose() {
+  if (lost || !running()) return;
+  tick(); // count the time used before the link dropped
+  lost = { until: Date.now() + GRACE, dialled: 0, checking: false };
+  sel = null;
+  draw();
+}
+// Sends every move so far, so nothing is missing on either side.
+function sync(reply) {
+  if (!conn?.open) return;
+  const moves = game
+    .history({ verbose: true })
+    .map((m) => ({ from: m.from, to: m.to, promotion: m.promotion }));
+  conn.send({ t: 'sync', moves, clock: { ...clock }, reply });
+  if (ending) conn.send(ending);
+}
+function resume() {
+  lost = null;
+  stamp = alive = Date.now();
+  draw();
+  sync(true);
+}
+function catchUp(d) {
+  const mine = game.history().length;
+  if (d.moves.length > mine) {
+    for (const x of d.moves.slice(mine)) {
+      const m = game.move(x);
+      if (!m) break;
+      last = m;
+      clock[m.color] = d.clock[m.color];
+      times[game.history().length - 1] = (Date.now() - moved) / 1000;
+      moved = Date.now();
+    }
+    view = null;
+    draw();
+  }
+  if (d.reply) sync(false);
+}
+// The joining side calls the host again.
+function redial() {
+  if (!peer || peer.destroyed) return;
+  if (peer.disconnected) return peer.reconnect();
+  const old = conn,
+    c = peer.connect(hostId, { reliable: true, metadata: { key } });
+  if (!c) return;
+  wire(c);
+  old?.close();
+  c.on('open', () => {
+    if (conn === c && lost) resume();
+  });
+}
+// Did we drop out, or did the friend?
+function online() {
+  if (!navigator.onLine) return Promise.resolve(false);
+  return Promise.race([
+    fetch(PEER_LIB + '?t=' + Date.now(), { mode: 'no-cors', cache: 'no-store' }).then(
+      () => true,
+      () => false,
+    ),
+    new Promise((r) => setTimeout(() => r(false), 3000)),
+  ]);
+}
+const DROPPED = 'You lost connection. Friend wins.';
+function beat() {
+  const now = Date.now(),
+    asleep = now - beatAt;
+  beatAt = now;
+  if (!running()) return void (lost = null);
+  // this page was frozen (phone locked, app switched) for longer than the friend waits
+  if (asleep > GRACE + QUIET) {
+    lost = null;
+    return finish(DROPPED);
+  }
+  if (asleep > QUIET) alive = now;
+  if (conn?.open && now - pinged >= 2000) {
+    pinged = now;
+    conn.send({ t: 'ping' });
+  }
+  if (!lost) {
+    if (now - alive > QUIET) lose();
+    return;
+  }
+  const left = Math.ceil((lost.until - now) / 1000);
+  $('status').textContent = left > 0 ? `Reconnecting… ${left}s` : 'Checking connection…';
+  if (left > 0) {
+    if (hostId && now - lost.dialled >= 3000) {
+      lost.dialled = now;
+      redial();
+    }
+  } else if (!lost.checking) {
+    const this_ = lost;
+    this_.checking = true;
+    online().then((ok) => {
+      if (lost !== this_ || !running()) return; // they came back in time
+      lost = null;
+      finish(ok ? "Friend didn't reconnect. You win!" : DROPPED);
+    });
+  }
+}
+setInterval(beat, 500);
 // Handles messages arriving from the friend.
 function wire(c) {
   conn = c;
   c.on('data', (d) => {
+    if (conn !== c) return;
+    alive = Date.now();
     if (d.t === 'start') {
+      key = d.key;
+      hostId = c.peer;
       clearTimeout(later);
       retry = null;
       waiting();
@@ -2399,6 +2518,13 @@ function wire(c) {
       begin(d.color);
     }
     if (!net) return;
+    if (d.t === 'gone' && running()) {
+      lost = null;
+      return finish(DROPPED);
+    }
+    if (lost) resume(); // the same link woke up again
+    if (d.t === 'ping') return c.send({ t: 'pong' });
+    if (d.t === 'sync' && !over) catchUp(d);
     if (d.t === 'move' && !over && game.turn() !== me) {
       tick();
       const m = game.move(d);
@@ -2424,7 +2550,7 @@ function wire(c) {
   });
   c.on('close', () => {
     if (conn !== c) return;
-    if (net) return note('Friend disconnected');
+    if (net) return lose();
     conn = null;
     retry?.();
   });
@@ -2441,6 +2567,8 @@ addEventListener('pagehide', () => {
 });
 function begin(c) {
   net = true;
+  lost = ending = null;
+  alive = beatAt = Date.now();
   start(c);
   ['undo', 'hint', 'rematch'].forEach((i) => ($(i).hidden = true));
   $('draw2').hidden = false;
@@ -2513,6 +2641,21 @@ function host(game_) {
     },
     id,
     (c) => {
+      if (net && key && c.metadata?.key === key) {
+        // the same friend coming back
+        if (!running()) {
+          c.on('open', () => c.send({ t: 'gone' }));
+          c.on('data', () => {});
+          return;
+        }
+        const old = conn;
+        wire(c);
+        old?.close();
+        c.on('open', () => {
+          if (conn === c) resume();
+        });
+        return;
+      }
       if (net || conn?.open) return c.close();
       wire(c);
       c.on('open', () => {
@@ -2520,7 +2663,9 @@ function host(game_) {
         const mine = pick === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : pick;
         $('time').value = m;
         inc = i;
-        c.send({ t: 'start', color: mine === 'w' ? 'b' : 'w', time: m, inc: i });
+        key = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+        hostId = null;
+        c.send({ t: 'start', color: mine === 'w' ? 'b' : 'w', time: m, inc: i, key });
         forget();
         waiting();
         $('dlg').close();
@@ -2589,14 +2734,14 @@ const botResign = $('resign').onclick;
 $('resign').onclick = () => {
   if (!net) return botResign();
   if (!over && !game.game_over()) {
-    conn.send({ t: 'resign' });
+    conn.send((ending = { t: 'resign' }));
     finish('You resigned. Friend wins.');
   }
 };
 $('draw2').onclick = () => {
-  if (over || game.game_over()) return;
+  if (over || game.game_over() || lost) return;
   if (offered) {
-    conn.send({ t: 'accept' });
+    conn.send((ending = { t: 'accept' }));
     finish('Draw agreed');
   } else {
     conn.send({ t: 'offer' });
@@ -3092,6 +3237,118 @@ $('gear').onclick = () => {
 })();
 
 // ======================================================================
+// PUZZLE MAKER AND SOLVER
+// ======================================================================
+
+// Finds forced checkmates and invents new puzzles. Also runs in a background worker,
+// so it must not use anything outside itself.
+function puzzleTools(Chess) {
+  // 'abc..' name of a square number used inside chess.js
+  const square = (i) => 'abcdefgh'[i & 15] + (8 - (i >> 4));
+  const plain = (m) => ({ from: square(m.from), to: square(m.to), promotion: m.promotion });
+
+  // every move that forces mate within n moves (stops after `limit` of them)
+  function winners(game, n, limit) {
+    const found = [];
+    for (const m of game.fast_moves()) {
+      game.fast_make(m);
+      // the last move of a mate has to be a check
+      const wins = (n > 1 || game.in_check()) && cannotEscape(game, n);
+      game.fast_undo();
+      if (wins && found.push(m) >= limit) break;
+    }
+    return found;
+  }
+
+  // defender to move: is every reply still mated within n - 1 moves?
+  function cannotEscape(game, n) {
+    const replies = game.fast_moves();
+    if (!replies.length) return game.in_check();
+    if (n === 1) return false;
+    for (const reply of replies) {
+      game.fast_make(reply);
+      const mated = winners(game, n - 1, 1).length > 0;
+      game.fast_undo();
+      if (!mated) return false;
+    }
+    return true;
+  }
+
+  // Levels, easiest first. white/black are the extra pieces next to the kings.
+  const LEVELS = [
+    { name: 'Beginner', upTo: 5, mate: 1, white: ['q', 'r'], extra: [0, 1], black: [1, 3] },
+    { name: 'Easy', upTo: 12, mate: 1, white: ['q', 'r', 'b', 'n'], extra: [2, 3], black: [3, 6] },
+    { name: 'Medium', upTo: 25, mate: 2, white: ['q', 'r'], extra: [1, 1], black: [0, 2] },
+    { name: 'Hard', upTo: 40, mate: 2, white: ['r', 'b', 'n', 'p'], extra: [2, 3], black: [2, 4] },
+    { name: 'Expert', upTo: 60, mate: 3, white: ['q', 'r'], extra: [1, 1], black: [0, 1] },
+    { name: 'Master', upTo: Infinity, mate: 3, white: ['r', 'b', 'n', 'p'], extra: [2, 2], black: [2, 3] },
+  ];
+  const levelFor = (number) => LEVELS.find((level) => number <= level.upTo);
+
+  const int = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+  const pick = (list) => list[int(0, list.length - 1)];
+
+  // One random position with the black king near the edge and White to move.
+  function randomPosition(level) {
+    const board = Array.from({ length: 8 }, () => Array(8).fill(''));
+    const king = [int(0, 1), int(0, 7)];
+    board[king[0]][king[1]] = 'k';
+    const put = (piece, near) => {
+      for (let tries = 0; tries < 40; tries++) {
+        const r = near ? king[0] + int(-1, near) : int(0, 7);
+        const f = near ? king[1] + int(-near, near) : int(0, 7);
+        if (r < 0 || r > 7 || f < 0 || f > 7 || board[r][f]) continue;
+        if (piece.toLowerCase() === 'p' && (r === 0 || r === 7)) continue;
+        if (piece === 'K' && Math.abs(r - king[0]) < 2 && Math.abs(f - king[1]) < 2) continue;
+        board[r][f] = piece;
+        return;
+      }
+    };
+    put('K', level.mate > 1 ? 3 : 0);
+    // at least one queen or rook, so that mates exist
+    put(pick(['Q', 'R']), 0);
+    for (let i = int(...level.extra); i > 0; i--) put(pick(level.white).toUpperCase(), pick([0, 3]));
+    for (let i = int(...level.black); i > 0; i--) put(pick(['p', 'p', 'p', 'r', 'b', 'n']), 2);
+    return board;
+  }
+
+  const toFen = (board, turn) =>
+    board
+      .map((row) =>
+        row
+          .map((p) => p || '1')
+          .join('')
+          .replace(/1+/g, (ones) => ones.length),
+      )
+      .join('/') + ` ${turn} - - 0 1`;
+
+  // Tries random positions until one has exactly one fastest winning first move.
+  function create(number) {
+    const level = levelFor(number);
+    const game = new Chess();
+    for (;;) {
+      const board = randomPosition(level);
+      if (board.flat().filter((p) => p === 'K').length !== 1) continue;
+      // Black must not already be in check when it is White's turn
+      if (!game.load(toFen(board, 'b')) || game.in_check()) continue;
+      game.load(toFen(board, 'w'));
+      if (game.in_check() || game.game_over()) continue;
+      if (level.mate > 1 && winners(game, level.mate - 1, 1).length) continue;
+      if (winners(game, level.mate, 2).length !== 1) continue;
+      // half of the time, swap sides so that Black gets to solve it
+      if (Math.random() < 0.5) return { fen: toFen(board, 'w'), mate: level.mate };
+      const mirrored = board
+        .slice()
+        .reverse()
+        .map((row) => row.map((p) => (p === p.toLowerCase() ? p.toUpperCase() : p.toLowerCase())));
+      return { fen: toFen(mirrored, 'b'), mate: level.mate };
+    }
+  }
+
+  return { winners, cannotEscape, create, levelFor, plain };
+}
+
+// ======================================================================
 // 7. LEFT MENU, PUZZLES AND THEMES
 // ======================================================================
 
@@ -3113,55 +3370,189 @@ $('gear').onclick = () => {
   );
   const info = make('<section id="ginfo" hidden><h2>Game info</h2><p></p></section>');
   const puz = make(
-    '<section id="puz" hidden><h2></h2><p aria-live="polite"></p><button class="b main">Next puzzle</button><button class="b">Exit puzzles</button></section>',
+    '<section id="puz" hidden><h2></h2><p aria-live="polite"></p><div class="row"><button class="b">💡 Hint</button><button class="b">➜ Show move</button></div><button class="b main">Next puzzle</button><button class="b">Exit puzzles</button></section>',
   );
   document.querySelector('aside').prepend(tabs, puz);
   document.querySelector('aside').append(info);
-  let tab = 'game';
-  // --- Puzzles: each is a mate in one ---
-  const FEN = [
-    '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1',
-    'r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4',
-    'rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2',
-    '6rk/6pp/8/6N1/8/8/8/6K1 w - - 0 1',
-    '7k/8/5K2/8/8/8/8/6Q1 w - - 0 1',
-    'k7/8/1K6/8/8/8/8/7R w - - 0 1',
-  ];
-  window.PUZZLES = FEN;
-  let n = 0,
+  let tab = 'game',
+    checked = false;
+  // --- Puzzles: made up on the spot, harder as you go ---
+  const tools = puzzleTools(Chess);
+  const SAVE = 'schess-puzzle';
+  let number = 1, // which puzzle you are on
+    puzzle = null, // { fen, mate }
+    ready = null, // the next one, prepared in advance
+    waiting = false,
+    solved = false,
     oldTime = 5;
-  // Puts puzzle i on the board.
-  function load(i) {
-    if (!window.puzzle) oldTime = $('time').value;
+  try {
+    const stored = JSON.parse(localStorage.getItem(SAVE));
+    if (stored) ({ number, puzzle } = stored);
+  } catch (e) {}
+  const remember = () => {
+    try {
+      localStorage.setItem(SAVE, JSON.stringify({ number, puzzle }));
+    } catch (e) {}
+  };
+
+  // New puzzles are built in a background worker so the page stays responsive.
+  let worker = null;
+  function request(n) {
+    if (!worker) {
+      const code = `var Chess=${Chess.toString()};
+        var tools=(${puzzleTools.toString()})(Chess);
+        onmessage=function(e){postMessage({number:e.data,puzzle:tools.create(e.data)});};`;
+      worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+      worker.onmessage = (e) => {
+        if (waiting && e.data.number === number) {
+          puzzle = e.data.puzzle;
+          remember();
+          if (window.puzzle) show();
+          waiting = false;
+        } else ready = e.data;
+      };
+    }
+    worker.postMessage(n);
+  }
+
+  const message = (text) => (puz.querySelector('p').textContent = text);
+  const goal = () =>
+    `${puzzle.mate > 1 ? 'Checkmate in ' + puzzle.mate + ' moves' : 'Checkmate in one move'}. ` +
+    `${me === 'w' ? 'White' : 'Black'} to move.`;
+  // moves you still have to find
+  const left = () => puzzle.mate - Math.floor(game.history().length / 2);
+
+  // Clears the board state used by normal games.
+  function reset(fen) {
     leave();
     clearTimeout(timer);
-    window.puzzle = true;
-    n = i % FEN.length;
-    game.load(FEN[n]);
-    me = game.turn();
-    playing = true;
+    if (fen) game.load(fen);
+    else game.clear();
+    me = fen ? game.turn() : 'w';
+    playing = !!fen;
     over = view = sel = last = null;
     flip = false;
     heard = 0;
     times = [];
     $('time').value = 0;
     arrows = [];
-    puz.querySelector('h2').textContent = 'Puzzle ' + (n + 1) + ' of ' + FEN.length;
-    puz.querySelector('p').textContent =
-      (me === 'w' ? 'White' : 'Black') + ' to move. Checkmate in one.';
+  }
+
+  // Puts the current puzzle on the board.
+  function show() {
+    solved = false;
+    waiting = false;
+    reset(puzzle.fen);
+    puz.querySelector('h2').textContent =
+      `Puzzle ${number} · ${tools.levelFor(number).name}`;
+    message(goal());
     draw();
   }
+
+  function enter() {
+    if (!window.puzzle) oldTime = $('time').value;
+    window.puzzle = true;
+    if (puzzle) {
+      show();
+      if (!ready) request(number + 1);
+      return;
+    }
+    waiting = true;
+    reset(null);
+    puz.querySelector('h2').textContent = `Puzzle ${number} · ${tools.levelFor(number).name}`;
+    message('Creating a puzzle…');
+    draw();
+    request(number);
+  }
+
+  function next() {
+    if (waiting) return;
+    number++;
+    puzzle = ready && ready.number === number ? ready.puzzle : null;
+    ready = null;
+    remember();
+    enter();
+  }
+
+  // A winning move for the position on the board.
+  const solution = () => {
+    const move = tools.winners(game, left(), 1)[0];
+    return move && tools.plain(move);
+  };
+  const canHelp = () => window.puzzle && puzzle && !waiting && !solved && game.turn() === me;
+
+  // 💡 shows which piece to move; Show move draws the arrow.
+  function hint() {
+    if (!canHelp()) return;
+    const move = solution();
+    sel = null;
+    draw();
+    $('board').querySelector(`[data-s=${move.from}]`).classList.add('tip');
+    message(goal() + ' Hint: move the highlighted piece.');
+  }
+  function reveal() {
+    if (!canHelp()) return;
+    const move = solution();
+    sel = null;
+    draw();
+    arrows = [[move.from, move.to, '#2f80ed']];
+    paint();
+    message(goal() + ' Follow the arrow.');
+  }
+
+  // Called after each of your moves.
+  function check() {
+    clearTimeout(timer); // the normal bot must not answer
+    if (game.in_checkmate()) {
+      solved = true;
+      message('✅ Solved! Press Next puzzle.');
+      return;
+    }
+    const remaining = puzzle.mate - Math.ceil(game.history().length / 2);
+    if (remaining < 1 || !tools.cannotEscape(game, remaining + 1)) {
+      game.undo();
+      heard = game.history().length;
+      last = null;
+      draw();
+      message('❌ That does not force checkmate. Try again.');
+      return;
+    }
+    // the defence: pick the reply that holds out longest
+    const replies = game.fast_moves();
+    let best = replies[0];
+    for (const reply of replies) {
+      game.fast_make(reply);
+      const quick = remaining > 1 && tools.winners(game, remaining - 1, 1).length;
+      game.fast_undo();
+      if (!quick) {
+        best = reply;
+        break;
+      }
+    }
+    const answer = tools.plain(best);
+    setTimeout(() => {
+      if (!window.puzzle || game.history().length % 2 !== 1) return;
+      last = game.move(answer);
+      arrows = [];
+      draw();
+      message(`✔ Good move. ${remaining} to go.`);
+    }, 350);
+  }
+
   function exit() {
     window.puzzle = false;
+    waiting = false;
     $('time').value = oldTime;
     $('back').onclick();
   }
-  const [nx, ex] = puz.querySelectorAll('button');
-  nx.onclick = () => load(n + 1);
-  ex.onclick = exit;
+  const [hintButton, showButton, nextButton, exitButton] = puz.querySelectorAll('button');
+  hintButton.onclick = hint;
+  showButton.onclick = reveal;
+  nextButton.onclick = next;
+  exitButton.onclick = exit;
   side.onclick = (e) => {
     const a = e.target.dataset.a;
-    if (a === 'puzzle') load(n);
+    if (a === 'puzzle') enter();
     if (a === 'play' && window.puzzle) exit();
     if (a === 'set') {
       e.stopPropagation();
@@ -3217,20 +3608,13 @@ $('gear').onclick = () => {
           b.append(t);
         }
       });
-    if (p && game.history().length === 1)
+    if (p && !waiting && game.history().length % 2 === 1 && !checked) {
+      checked = true;
       setTimeout(() => {
-        if (!window.puzzle || game.history().length !== 1) return;
-        clearTimeout(timer);
-        const msg = puz.querySelector('p');
-        if (game.in_checkmate()) msg.textContent = '✅ Solved!';
-        else {
-          game.undo();
-          heard = 0;
-          last = null;
-          draw();
-          msg.textContent = '❌ Not checkmate. Try again.';
-        }
+        checked = false;
+        if (window.puzzle && !solved && game.history().length % 2 === 1) check();
       }, 0);
+    }
   };
   // --- Themes ---
   // original vector scenes, one per theme
@@ -3656,7 +4040,7 @@ $('gear').onclick = () => {
   }
   // Shows the list of saved games.
   function list() {
-    if (window.puzzle) $('puz').querySelectorAll('button')[1].click();
+    if (window.puzzle) $('puz').querySelectorAll('button')[3].click();
     $('back').onclick();
     hist.hidden = false;
     document.body.classList.add('list');
