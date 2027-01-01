@@ -2137,6 +2137,7 @@ setInterval(tick, 200);
 function go(n) {
   const len = game.history().length;
   n = Math.max(0, Math.min(len, n));
+  if (n && n !== (view ?? len)) sound(game.history()[n - 1].includes('x'));
   view = n === len ? null : n;
   sel = null;
   draw();
@@ -2165,7 +2166,19 @@ $('offer').onclick = () => {
   if (game.history().length >= 20 && -score() <= 50) finish('Draw agreed');
   else $('status').textContent = 'Bot declined the draw. Your move.';
 };
-$('rematch').onclick = () => start(me === 'w' ? 'b' : 'w');
+$('rematch').onclick = () => {
+  if (!net) return start(me === 'w' ? 'b' : 'w');
+  if (running() || asked || friendGone || !conn?.open) return;
+  asked = true;
+  conn.send({ t: 'rematch' });
+  rematch();
+};
+$('vsbot').onclick = () => {
+  if (conn?.open) conn.send({ t: 'bye' });
+  const colour = me;
+  // a short pause lets the goodbye reach the friend before the link closes
+  setTimeout(() => $(colour === 'w' ? 'asW' : 'asB').onclick(), 150);
+};
 $('pgn').onclick = () => {
   navigator.clipboard
     ?.writeText(game.pgn())
@@ -2353,6 +2366,8 @@ function leave() {
   net = false;
   offered = false;
   lost = ending = key = null;
+  asked = theyAsked = friendGone = false;
+  paintRematch();
   const p = peer;
   peer = conn = null;
   p?.destroy();
@@ -2495,6 +2510,7 @@ function beat() {
     online().then((ok) => {
       if (lost !== this_ || !running()) return; // they came back in time
       lost = null;
+      friendGone = true;
       finish(ok ? "Friend didn't reconnect. You win!" : DROPPED);
     });
   }
@@ -2518,6 +2534,14 @@ function wire(c) {
       begin(d.color);
     }
     if (!net) return;
+    if (d.t === 'rematch' && !running()) {
+      theyAsked = true;
+      return rematch();
+    }
+    if (d.t === 'bye' && !running()) {
+      friendGone = true;
+      return paintRematch();
+    }
     if (d.t === 'gone' && running()) {
       lost = null;
       return finish(DROPPED);
@@ -2550,7 +2574,11 @@ function wire(c) {
   });
   c.on('close', () => {
     if (conn !== c) return;
-    if (net) return lose();
+    if (net) {
+      if (running()) return lose();
+      friendGone = true;
+      return paintRematch();
+    }
     conn = null;
     retry?.();
   });
@@ -2563,15 +2591,53 @@ function wire(c) {
 }
 // say goodbye when the page is closed or reloaded, so the friend is not left waiting
 addEventListener('pagehide', () => {
-  if (net && conn?.open && !over && !game.game_over()) conn.send({ t: 'bye' });
+  if (net && conn?.open) conn.send({ t: 'bye' });
 });
 function begin(c) {
   net = true;
   lost = ending = null;
+  asked = theyAsked = friendGone = offered = false;
+  $('draw2').textContent = '½ Draw';
+  timeUsed = $('time').value;
   alive = beatAt = Date.now();
   start(c);
-  ['undo', 'hint', 'rematch'].forEach((i) => ($(i).hidden = true));
+  ['undo', 'hint'].forEach((i) => ($(i).hidden = true));
   $('draw2').hidden = false;
+  paintRematch();
+}
+// --- Rematch with the same friend, or switch to the bot ---
+let asked = false,
+  theyAsked = false,
+  friendGone = false,
+  timeUsed = '0';
+// Both players have to ask. Colours are swapped for the new game.
+function rematch() {
+  if (asked && theyAsked) {
+    $('time').value = timeUsed;
+    return begin(me === 'w' ? 'b' : 'w');
+  }
+  paintRematch();
+  const d = $('end1');
+  if (theyAsked && !d.open && !window.viewing) d.showModal();
+}
+// Updates the rematch and bot buttons, beside the board and in the result box.
+function paintRematch() {
+  const ended = net && !running(),
+    text = !net
+      ? 'Rematch'
+      : friendGone
+        ? 'Friend left'
+        : asked
+          ? 'Waiting for friend…'
+          : theyAsked
+            ? 'Accept rematch'
+            : 'Rematch';
+  [$('rematch'), $('end1').querySelector('[data-a=rematch]')].forEach((b) => {
+    b.textContent = text;
+    b.disabled = net && (friendGone || asked);
+    b.hidden = net && !ended;
+  });
+  [$('vsbot'), $('end1').querySelector('[data-a=vsbot]')].forEach((b) => (b.hidden = !ended));
 }
 const PEER_LIB = 'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js';
 let wanted = 0; // raised by leave(), so a cancelled game does not start after loading
@@ -3199,7 +3265,7 @@ $('gear').onclick = () => {
   d.onclick = (e) => {
     const a = e.target.dataset.a;
     if (!a) return;
-    d.close();
+    if (!(net && a === 'rematch')) d.close(); // stay open while waiting for the friend
     if (a !== 'x') $(a).click();
   };
   const base = draw;
@@ -3226,10 +3292,11 @@ $('gear').onclick = () => {
           ? 'Draw'
           : 'Game over';
       d.querySelector('p').textContent = text;
-      d.querySelector('[data-a=rematch]').hidden = net;
+      paintRematch();
       d.showModal();
     }
     if (!done && d.open) d.close();
+    if (done !== shown) paintRematch();
     shown = done;
   };
   addEventListener('resize', () => draw());
