@@ -1134,3 +1134,9 @@ label.stack {
 :root[data-skin]:not([data-skin='']) header span {
   color: var(--glow);
 }
+
+/* review move counts */
+.rvt { width: 100%; border-collapse: collapse; font-weight: bold; }
+.rvt th { text-align: left; padding: 3px 0; }
+.rvt td, .rvt tr:first-child th { text-align: center; }
+.rvt i { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: #fff; font: bold 13px/1 sans-serif; }

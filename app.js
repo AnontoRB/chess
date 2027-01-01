@@ -3114,14 +3114,56 @@ $('gear').onclick = () => {
 (() => {
   // Symbol, colour and name for each move rating.
   const TAG = {
+    brilliant: ['!!', '#1fae96', 'Brilliant'],
     great: ['!', '#5b8bb5', 'Great'],
+    tricky: ['!?', '#7b61ff', 'Tricky'],
+    book: ['📖', '#b98b68', 'Book'],
     best: ['★', '#6a9f3a', 'Best'],
     excellent: ['✓', '#6a9f3a', 'Excellent'],
     good: ['✓', '#7d8f86', 'Good'],
     inaccuracy: ['?!', '#d9a520', 'Inaccuracy'],
     mistake: ['?', '#e8862e', 'Mistake'],
+    miss: ['✕', '#f06a60', 'Miss'],
     blunder: ['??', '#d63b3b', 'Blunder'],
   };
+  // Common opening lines. A move is "Book" while the game still follows one of them.
+  const BOOK = [
+    'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6',
+    'e4 e5 Nf3 Nc6 Bb5 Nf6 O-O Nxe4',
+    'e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3 d6',
+    'e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5',
+    'e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nf6',
+    'e4 e5 Nf3 Nc6 Nc3 Nf6 Bb5',
+    'e4 e5 Nf3 Nf6 Nxe5 d6 Nf3 Nxe4',
+    'e4 e5 Nc3 Nf6', 'e4 e5 f4 exf4', 'e4 e5 Bc4 Nf6',
+    'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6',
+    'e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3',
+    'e4 c5 Nf3 e6 d4 cxd4 Nxd4', 'e4 c5 Nc3 Nc6', 'e4 c5 c3 Nf6',
+    'e4 e6 d4 d5 Nc3 Nf6', 'e4 e6 d4 d5 e5 c5', 'e4 e6 d4 d5 Nd2',
+    'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Bf5', 'e4 c6 d4 d5 e5 Bf5',
+    'e4 d5 exd5 Qxd5 Nc3 Qa5', 'e4 d6 d4 Nf6 Nc3 g6', 'e4 g6 d4 Bg7', 'e4 Nf6 e5 Nd5',
+    'd4 d5 c4 e6 Nc3 Nf6 Bg5 Be7', 'd4 d5 c4 c6 Nf3 Nf6 Nc3', 'd4 d5 c4 dxc4 Nf3 Nf6',
+    'd4 d5 Bf4 Nf6 e3', 'd4 d5 Nf3 Nf6 Bf4',
+    'd4 Nf6 c4 g6 Nc3 Bg7 e4 d6', 'd4 Nf6 c4 e6 Nc3 Bb4', 'd4 Nf6 c4 e6 Nf3 b6',
+    'd4 Nf6 c4 g6 Nc3 d5', 'd4 Nf6 Bg5', 'd4 f5',
+    'c4 e5 Nc3 Nf6', 'c4 c5', 'c4 Nf6', 'Nf3 d5 g3', 'Nf3 Nf6 c4',
+  ].map((l) => l + ' ');
+  const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+  // Does this move give up material? True if a knight or better can be won on its square.
+  function sacrifices(fen, m) {
+    if (m.piece === 'p' || m.piece === 'k' || m.promotion) return false;
+    const c = new Chess(fen);
+    c.move(m);
+    const takes = c.moves({ verbose: true }).filter((x) => x.to === m.to);
+    if (!takes.length) return false;
+    const gained = m.captured ? VALUE[m.captured] : 0;
+    return takes.some((x) => {
+      const after = new Chess(c.fen());
+      after.move(x);
+      const defended = after.moves({ verbose: true }).some((y) => y.to === m.to);
+      return VALUE[m.piece] - (defended ? VALUE[x.piece] || VALUE[m.piece] : 0) - gained >= 2;
+    });
+  }
   const box = document.createElement('div');
   box.style.cssText = 'display:grid;gap:8px';
   box.innerHTML =
@@ -3143,7 +3185,7 @@ $('gear').onclick = () => {
     return new Promise((res, rej) => {
       let cp = 0,
         second = null;
-      const t = setTimeout(() => rej(Error('timeout')), 30000);
+      const t = setTimeout(() => rej(Error('timeout')), 300000);
       worker.onerror = (e) => {
         clearTimeout(t);
         rej(e);
@@ -3151,7 +3193,7 @@ $('gear').onclick = () => {
       worker.onmessage = (e) => {
         const s = String(e.data),
           m = s.match(/score (cp|mate) (-?\d+)/);
-        if (m) {
+        if (m && !/(lower|upper)bound/.test(s)) {
           const v = m[1] === 'cp' ? +m[2] : (+m[2] > 0 ? 1 : -1) * (10000 - Math.abs(m[2]));
           if (/ multipv 2 /.test(s)) second = v;
           else cp = v;
@@ -3167,7 +3209,7 @@ $('gear').onclick = () => {
         }
       };
       worker.postMessage('position fen ' + fen);
-      worker.postMessage('go depth 12 movetime 150');
+      worker.postMessage('go depth 16');
     });
   }
   // Turns an engine score into a winning chance from 0 to 1.
@@ -3227,19 +3269,47 @@ $('gear').onclick = () => {
       const onlyMove =
         ev[i].second != null &&
         (win(ev[i].cp) - win(ev[i].second)) * (m.color === 'w' ? 1 : -1) >= 0.2;
-      const tag = isBest
-        ? onlyMove && !recapture
-          ? 'great'
-          : 'best'
-        : loss < 0.02
-          ? 'excellent'
-          : loss < 0.05
-            ? 'good'
-            : loss < 0.1
-              ? 'inaccuracy'
-              : loss < 0.2
-                ? 'mistake'
-                : 'blunder';
+      const sign = m.color === 'w' ? 1 : -1;
+      const before = win(ev[i].cp * sign),
+        now = win(ev[i + 1].cp * sign);
+      const played = moves.slice(0, i + 1).map((x) => x.san.replace(/[+#]/g, '')).join(' ') + ' ';
+      const book = BOOK.some((l) => l.startsWith(played));
+      // tricky: sound, and the opponent has only one good reply (not a simple recapture)
+      const next = ev[i + 1],
+        reply = moves[i + 1];
+      const tricky =
+        loss < 0.05 &&
+        !m.captured &&
+        next.second != null &&
+        !(reply && reply.captured && reply.to === m.to) &&
+        (win(next.second * sign) - win(next.cp * sign)) >= 0.2;
+      // miss: the opponent slipped and this move let the chance go
+      const missed =
+        i > 0 &&
+        loss >= 0.1 &&
+        (win(ev[i].cp * sign) - win(ev[i - 1].cp * sign)) >= 0.1 &&
+        now >= win(ev[i - 1].cp * sign) - 0.05;
+      const tag = book
+        ? 'book'
+        : loss < 0.02 && now >= 0.45 && (before < 0.95 || ev[i + 1].cp * sign > 9000) && sacrifices(q.fen(), m)
+          ? 'brilliant'
+          : isBest && onlyMove && !recapture
+            ? 'great'
+            : tricky
+              ? 'tricky'
+              : isBest
+                ? 'best'
+                : loss < 0.02
+                  ? 'excellent'
+                  : loss < 0.05
+                    ? 'good'
+                    : missed
+                      ? 'miss'
+                      : loss < 0.1
+                        ? 'inaccuracy'
+                        : loss < 0.2
+                          ? 'mistake'
+                          : 'blunder';
       acc[m.color].push(
         isBest ? 100 : Math.max(0, Math.min(100, 103.17 * Math.exp(-4.354 * loss) - 3.17)),
       );
@@ -3281,10 +3351,18 @@ $('gear').onclick = () => {
       });
     const avg = (c) =>
       R.acc[c].length ? (R.acc[c].reduce((a, b) => a + b) / R.acc[c].length).toFixed(1) : '-';
-    const sum = (c) =>
-      ['inaccuracy', 'mistake', 'blunder']
-        .map((t) => (R.count[c][t] || 0) + ' ' + TAG[t][0])
-        .join(' · ');
+    const table =
+      '<table class="rvt"><tr><th></th><th>White</th><th></th><th>Black</th></tr>' +
+      Object.entries(TAG)
+        .map(([t, [icon, colour, name]]) => {
+          const n = (c) => '<td style="color:' + colour + '">' + (R.count[c][t] || 0) + '</td>';
+          return (
+            '<tr><th>' + name + '</th>' + n('w') +
+            '<td><i style="background:' + colour + '">' + icon + '</i></td>' + n('b') + '</tr>'
+          );
+        })
+        .join('') +
+      '</table>';
     const score =
       Math.abs(e) > 9000
         ? Math.abs(e) === 10000
@@ -3296,10 +3374,6 @@ $('gear').onclick = () => {
       avg('w') +
       ' · Black ' +
       avg('b') +
-      '</p><p>White: ' +
-      sum('w') +
-      '<br>Black: ' +
-      sum('b') +
       '</p><p><b>' +
       score +
       '</b>' +
@@ -3312,8 +3386,9 @@ $('gear').onclick = () => {
           TAG[cur.tag][2] +
           '</b>' +
           (cur.best ? '. Best was ' + cur.best.san : '')
-        : ' — use ◀ ▶ to step through') +
-      '</p>';
+        : ' — tap a move to step through') +
+      '</p>' +
+      table;
     const W = 100 / R.list.length,
       y = (i) => 40 - 40 * win(R.ev[i].cp);
     if (cur) {
@@ -3329,7 +3404,7 @@ $('gear').onclick = () => {
     // a dot for every move that was far better or worse than normal
     const dots = R.list
       .map((m, i) => {
-        if (m.tag === 'good' || m.tag === 'excellent') return '';
+        if (['good', 'excellent', 'book', 'best'].includes(m.tag)) return '';
         const at = 'x1="' + (i + 1) * W + '" y1="' + y(i + 1) + '"';
         return (
           '<line ' + at + ' ' + at.replace('x1', 'x2').replace('y1', 'y2') +

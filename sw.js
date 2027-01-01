@@ -1,6 +1,6 @@
 // Offline support and fast loading.
 // The saved copy is shown at once; a newer version is downloaded for next time.
-const CACHE = 'schess-v15';
+const CACHE = 'schess-v17';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'extras.js'];
 
 self.addEventListener('install', (event) => {
