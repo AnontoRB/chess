@@ -6,7 +6,7 @@ A chess website that runs in the browser.
 
 - Play against a bot, as white or black, with time controls
 - Play with a friend by sending a link
-- Game Review powered by Stockfish, rating each move from Brilliant to Blunder
+- Game Review powered by Stockfish, rating each move from Brilliant to Blunder, prepared while you play
 - Puzzles
 - Saved games
 - Website themes, board and piece colours, light and dark mode

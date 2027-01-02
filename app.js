@@ -3180,12 +3180,67 @@ $('gear').onclick = () => {
           });
         }
       };
-      // forget earlier positions, so the same position always gets the same score
-      worker.postMessage('ucinewgame');
       worker.postMessage('position fen ' + fen);
-      worker.postMessage('go depth 18');
+      worker.postMessage('go depth 17');
     });
   }
+  // Positions are analysed in blocks of 8, last one first, so the engine can reuse what it has
+  // just worked out. It forgets everything between blocks, so a block always gives the same
+  // results, whether it was analysed during the game or afterwards.
+  const ready = new Map(); // finished blocks
+  const blockKey = (block) => block.map((job) => job[1]).join('|');
+  async function analyse(block, engine, step) {
+    engine.postMessage('ucinewgame');
+    const out = [];
+    for (const [, fen] of block) {
+      out.push(await ask(fen, engine));
+      step?.();
+    }
+    ready.set(blockKey(block), out);
+    if (ready.size > 80) ready.delete(ready.keys().next().value);
+    return out;
+  }
+  // While a game is being played, one engine analyses each block of 8 as soon as it is complete,
+  // so the review has little left to do at the end. Nothing is shown during the game.
+  let helper = null,
+    current = null; // the block the helper is working on
+  function background() {
+    if (current || R?.busy) return;
+    const live = playing && !window.viewing && !window.puzzle && !over && !game.game_over();
+    if (!live) {
+      helper?.terminate();
+      helper = null;
+      return;
+    }
+    if (navigator.hardwareConcurrency < 2) return; // it would slow the game down
+    const moves = game.history({ verbose: true });
+    if (moves.length < 7) return;
+    const p = new Chess(),
+      fens = [p.fen()];
+    for (const m of moves) {
+      p.move(m);
+      fens.push(p.fen());
+    }
+    for (let a = 0; a + 8 <= fens.length; a += 8) {
+      const block = fens.slice(a, a + 8).map((fen, i) => [a + i, fen]).reverse(),
+        k = blockKey(block);
+      if (ready.has(k)) continue;
+      if (!helper) {
+        helper = new Worker('engine.js');
+        helper.postMessage('setoption name MultiPV value 2');
+      }
+      const job = analyse(block, helper)
+        .catch(() => {
+          helper?.terminate();
+          helper = null;
+          return null;
+        })
+        .finally(() => (current = null));
+      current = { key: k, job };
+      return;
+    }
+  }
+  setInterval(background, 1000);
   // Turns an engine score into a winning chance from 0 to 1.
   const win = (cp) => 1 / (1 + Math.exp(-0.00368 * cp));
   // Rates every move of the finished game.
@@ -3203,11 +3258,11 @@ $('gear').onclick = () => {
       $('rvout').textContent = 'Loading the engine…';
       if (id !== run) return;
       // several engines share the positions; one core is left free for the page
-      const size = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 2) - 1)),
-        pool = Array.from({ length: size }, () => new Worker('engine.js'));
-      worker = { terminate: () => pool.forEach((e) => e.terminate()) };
+      // (each engine needs memory, so devices with little of it run fewer)
+      const most = navigator.deviceMemory <= 4 ? 3 : 6,
+        size = Math.max(1, Math.min(most, (navigator.hardwareConcurrency || 2) - 1));
       // finished reviews are saved, so opening the same game again is quick
-      const line = 'sf17-d18-v2 ' + moves.map((x) => x.san).join(' ');
+      const line = 'sf17-d17-v3 ' + moves.map((x) => x.san).join(' ');
       let saved = [];
       try {
         saved = JSON.parse(localStorage.getItem('schess-reviews')) || [];
@@ -3223,14 +3278,45 @@ $('gear').onclick = () => {
       if (hit) hit[1].forEach((x, i) => (ev[i] = x));
       if (hit) jobs.length = 0;
       let finished = moves.length + 1 - jobs.length;
+      const blocks = [];
+      for (let i = 0; i < jobs.length; i += 8) blocks.push(jobs.slice(i, i + 8).reverse());
+      const put = (block, out) => block.forEach(([i], n) => (ev[i] = out[n]));
+      const progress = () => ($('rvout').textContent = 'Analysing… ' + finished + '/' + moves.length);
+      const count = (n) => {
+        if (id !== run) return;
+        finished += n;
+        progress();
+      };
+      const todo = [],
+        waiting = [];
+      for (const block of blocks) {
+        const k = blockKey(block),
+          done = ready.get(k);
+        if (done) {
+          put(block, done);
+          finished += block.length;
+        } else if (current?.key === k)
+          // the helper is on this one already
+          waiting.push(
+            current.job.then((out) => {
+              if (!out) return todo.push(block);
+              put(block, out);
+              count(block.length);
+            }),
+          );
+        else todo.push(block);
+      }
+      progress();
+      await Promise.all(waiting);
+      if (id !== run) return;
+      const pool = Array.from({ length: Math.min(size, todo.length) }, () => new Worker('engine.js'));
+      worker = { terminate: () => pool.forEach((e) => e.terminate()) };
       await Promise.all(
         pool.map(async (engine) => {
           engine.postMessage('setoption name MultiPV value 2');
-          while (jobs.length && id === run) {
-            const [i, fen] = jobs.shift();
-            $('rvout').textContent = 'Analysing… ' + finished + '/' + moves.length;
-            ev[i] = await ask(fen, engine);
-            finished++;
+          while (todo.length && id === run) {
+            const block = todo.shift();
+            put(block, await analyse(block, engine, () => count(1)));
           }
         }),
       );
@@ -3247,7 +3333,7 @@ $('gear').onclick = () => {
       window.onReview?.(null);
       return;
     }
-    worker.terminate();
+    worker?.terminate();
     worker = null;
     const q = new Chess(),
       acc = { w: [], b: [] },
