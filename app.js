@@ -1806,14 +1806,24 @@ function loadScript(src) {
   );
 }
 // fetch the sounds after the page has appeared
-const SOUNDS = {"tap":["sounds/tap-move.wav","sounds/tap-capture.wav"],"sfx":["sounds/sfx-move.mp3","sounds/sfx-capture.mp3"],"piano":["sounds/piano-move.mp3","sounds/piano-capture.mp3"],"nes":["sounds/nes-move.mp3","sounds/nes-capture.mp3"],"futuristic":["sounds/futuristic-move.mp3","sounds/futuristic-capture.mp3"],"wood":["sounds/wood-move.wav","sounds/wood-capture.wav"]};
-async function sound(capture) {
+const SOUNDS = {"wood":["sounds/wood-move.wav","sounds/wood-capture.wav"],"sfx":["sounds/sfx-move.mp3","sounds/sfx-capture.mp3"]};
+function sound(capture) {
+  // Chess.com has its own file for each kind of event
+  if ($('sound').value === 'cc') return play(cc(capture ? 'capture' : 'move-self'));
   const set = SOUNDS[$('sound').value];
-  if (!set) return;
+  if (set) return play(set[capture ? 1 : 0]);
+}
+const cc = (name) => `sounds/cc-${name}.mp3`;
+// Plays one of the Chess.com sounds, if that set is chosen.
+function chesscom(name) {
+  if ($('sound').value !== 'cc') return false;
+  play(cc(name));
+  return true;
+}
+async function play(src) {
   try {
     ac = ac || new (window.AudioContext || window.webkitAudioContext)();
     await ac.resume();
-    const src = set[capture ? 1 : 0];
     buffers[src] =
       buffers[src] ||
       (await ac.decodeAudioData(
@@ -1830,6 +1840,7 @@ async function sound(capture) {
 // Check, checkmate and wrong-square sounds, made in the browser (no files needed).
 function fx(kind) {
   if (!$('sound').value) return;
+  if (kind === 'illegal' && chesscom('illegal')) return;
   try {
     ac = ac || new (window.AudioContext || window.webkitAudioContext)();
     ac.resume();
@@ -1855,7 +1866,18 @@ function fx(kind) {
     console.warn(e);
   }
 }
-function moveSound(san) {
+function moveSound(san, mine = true) {
+  if (
+    chesscom(
+      san.includes('#') ? 'game-end'
+        : san.includes('+') ? 'move-check'
+          : san.includes('=') ? 'promote'
+            : san.startsWith('O-O') ? 'castle'
+              : san.includes('x') ? 'capture'
+                : mine ? 'move-self' : 'move-opponent',
+    )
+  )
+    return;
   if (san.includes('#')) fx('mate');
   else if (san.includes('+')) {
     sound(san.includes('x'));
@@ -1971,7 +1993,7 @@ function draw() {
   $('taken').textContent =
     (myName() || 'You') + ' took: ' + lost(me === 'w' ? 'b' : 'w') +
     '\n' + rivalName() + ' took: ' + lost(me);
-  if (h.length > heard) moveSound(h[h.length - 1]);
+  if (h.length > heard) moveSound(h[h.length - 1], game.turn() !== me);
   heard = h.length;
   if (typeof arrows !== 'undefined') paint();
   showClock();
@@ -2109,6 +2131,7 @@ function start(c) {
   $('menu').style.display = 'none';
   $('game').hidden = false;
   draw();
+  chesscom('game-start');
   if (c === 'b') botTurn();
 }
 // show the chosen bot strength
@@ -2153,6 +2176,7 @@ function showClock() {
     : '';
 }
 function finish(text) {
+  chesscom('game-end');
   over = text;
   sel = null;
   clearTimeout(timer);
@@ -2166,7 +2190,9 @@ function tick() {
   if (lost) return; // clocks are paused while reconnecting
   if (!playing || over || game.game_over() || !+$('time').value || !game.history().length) return;
   const c = game.turn();
+  const had = clock[c];
   clock[c] = Math.max(0, clock[c] - gone);
+  if (c === me && had > 10000 && clock[c] <= 10000) chesscom('tenseconds');
   if (net && !clock[c]) {
     if (c !== me) return showClock();
     conn.send((ending = { t: 'flag' }));
@@ -2183,7 +2209,7 @@ setInterval(tick, 200);
 function go(n) {
   const len = game.history().length;
   n = Math.max(0, Math.min(len, n));
-  if (n && n !== (view ?? len)) moveSound(game.history()[n - 1]);
+  if (n && n !== (view ?? len)) moveSound(game.history()[n - 1], (n % 2 ? 'w' : 'b') === me);
   view = n === len ? null : n;
   sel = null;
   draw();
@@ -3077,6 +3103,8 @@ try {
       (i, n) => v[n] !== undefined && (i === 'hints' ? ($(i).checked = v[n]) : ($(i).value = v[n])),
     );
   if (!$('shape').value) $('shape').value = 'lichess';
+  // a removed sound leaves nothing selected
+  if ($('sound').selectedIndex < 0) $('sound').value = 'wood';
 } catch (e) {}
 try {
   if (!localStorage.getItem('schess-wood')) {

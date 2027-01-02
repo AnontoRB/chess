@@ -53,4 +53,5 @@ When you change a file, raise the cache version in `sw.js` (for example `schess-
 - Opening data from [lichess chess-openings](https://github.com/lichess-org/chess-openings), CC0
 - cburnett pieces by Colin M.L. Burnett, GPLv2+, via [lichess](https://github.com/lichess-org/lila)
 - Merida pieces by Armando Hernandez Marroquin, GPLv2+, via lichess
+- `sounds/cc-*` are Chess.com's sounds and remain their property
 - Sounds by Enigmahack, AGPLv3+, via lichess
