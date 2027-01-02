@@ -107,7 +107,7 @@ function puzzleTools(Chess) {
     }
   }
 
-  return { winners, cannotEscape, create, levelFor, plain };
+  return { winners, cannotEscape, create, levelFor, plain, LEVELS };
 }
 
 // ======================================================================
@@ -132,7 +132,7 @@ function puzzleTools(Chess) {
   );
   const info = make('<section id="ginfo" hidden><h2>Game info</h2><p></p></section>');
   const puz = make(
-    '<section id="puz" hidden><h2></h2><p aria-live="polite"></p><div class="row"><button class="b">💡 Hint</button><button class="b">➜ Show move</button></div><button class="b main">Next puzzle</button><button class="b">Exit puzzles</button></section>',
+    '<section id="puz" hidden><h2></h2><p aria-live="polite"></p><div class="row"><button class="b">💡 Hint</button><button class="b">➜ Show move</button></div><button class="b main">Next puzzle</button><button class="b">Exit puzzles</button><div id="pmenu"><h3>All puzzles</h3><div class="levels" role="group" aria-label="Level"></div><div class="nums" role="group" aria-label="Puzzle number"></div><div class="row"><button class="b">◀ Previous</button><button class="b">Next ▶</button></div></div></section>',
   );
   document.querySelector('aside').prepend(tabs, puz);
   document.querySelector('aside').append(info);
@@ -143,37 +143,55 @@ function puzzleTools(Chess) {
   const SAVE = 'schess-puzzle';
   let number = 1, // which puzzle you are on
     puzzle = null, // { fen, mate }
-    ready = null, // the next one, prepared in advance
+    bank = {}, // every puzzle made so far, by number, so you can go back to it
+    done = [], // numbers of the solved ones
+    top = 1, // highest number opened
+    page = null, // level shown in the puzzle menu
+    busy = null, // number the worker is building
     waiting = false,
     solved = false,
     oldTime = 5;
   try {
     const stored = JSON.parse(localStorage.getItem(SAVE));
-    if (stored) ({ number, puzzle } = stored);
+    if (stored) ({ number, puzzle, bank = {}, done = [], top = number } = stored);
   } catch (e) {}
+  if (puzzle) bank[number] = puzzle;
   const remember = () => {
     try {
-      localStorage.setItem(SAVE, JSON.stringify({ number, puzzle }));
+      localStorage.setItem(SAVE, JSON.stringify({ number, puzzle, bank, done, top }));
     } catch (e) {}
   };
 
   // New puzzles are built in a background worker so the page stays responsive.
   let worker = null;
   function request(n) {
+    if (bank[n] || busy === n) return;
+    // a puzzle you jumped to comes before one being prepared in advance
+    if (busy !== null) {
+      if (!waiting) return;
+      worker.terminate();
+      worker = null;
+    }
     if (!worker) {
       const code = `var Chess=${Chess.toString()};
         var tools=(${puzzleTools.toString()})(Chess);
         onmessage=function(e){postMessage({number:e.data,puzzle:tools.create(e.data)});};`;
       worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
       worker.onmessage = (e) => {
+        busy = null;
+        bank[e.data.number] = e.data.puzzle;
         if (waiting && e.data.number === number) {
           puzzle = e.data.puzzle;
-          remember();
-          if (window.puzzle) show();
           waiting = false;
-        } else ready = e.data;
+          if (window.puzzle) {
+            show();
+            request(number + 1);
+          }
+        }
+        remember();
       };
     }
+    busy = n;
     worker.postMessage(n);
   }
 
@@ -214,9 +232,14 @@ function puzzleTools(Chess) {
   function enter() {
     if (!window.puzzle) oldTime = $('time').value;
     window.puzzle = true;
+    page = null; // open the menu on the current level
+    puzzle = bank[number] || null;
+    top = Math.max(top, number);
+    remember();
     if (puzzle) {
+      waiting = false;
       show();
-      if (!ready) request(number + 1);
+      request(number + 1);
       return;
     }
     waiting = true;
@@ -227,13 +250,50 @@ function puzzleTools(Chess) {
     request(number);
   }
 
-  function next() {
-    if (waiting) return;
-    number++;
-    puzzle = ready && ready.number === number ? ready.puzzle : null;
-    ready = null;
-    remember();
+  // Opens any puzzle by its number.
+  function go(n) {
+    if (n < 1) return;
+    number = n;
     enter();
+  }
+  const next = () => go(number + 1);
+
+  // The puzzle menu: one page of numbers for each level.
+  function list() {
+    const levels = tools.LEVELS,
+      now = levels.indexOf(tools.levelFor(number)),
+      shown = page ?? now,
+      first = shown ? levels[shown - 1].upTo + 1 : 1;
+    // the last level never ends: it shows rows of five, past the highest one opened
+    const last = Number.isFinite(levels[shown].upTo)
+      ? levels[shown].upTo
+      : first - 1 + 5 * Math.max(4, Math.floor((top - first + 1) / 5) + 1);
+    const button = (text, on, action) => {
+      const b = make('<button type="button"></button>');
+      b.textContent = text;
+      b.setAttribute('aria-pressed', on);
+      b.onclick = action;
+      return b;
+    };
+    puz.querySelector('.levels').replaceChildren(
+      ...levels.map((level, i) =>
+        button(level.name, i === shown, () => {
+          page = i;
+          list();
+        }),
+      ),
+    );
+    const numbers = [];
+    for (let n = first; n <= last; n++) {
+      const b = button(n, n === number, () => go(n));
+      if (done.includes(n)) {
+        b.className = 'ok';
+        b.title = 'Solved';
+      }
+      numbers.push(b);
+    }
+    puz.querySelector('.nums').replaceChildren(...numbers);
+    previousButton.disabled = number === 1;
   }
 
   // A winning move for the position on the board.
@@ -267,6 +327,9 @@ function puzzleTools(Chess) {
     clearTimeout(timer); // the normal bot must not answer
     if (game.in_checkmate()) {
       solved = true;
+      if (!done.includes(number)) done.push(number);
+      remember();
+      list();
       message('✅ Solved! Press Next puzzle.');
       return;
     }
@@ -307,11 +370,14 @@ function puzzleTools(Chess) {
     $('time').value = oldTime;
     $('back').onclick();
   }
-  const [hintButton, showButton, nextButton, exitButton] = puz.querySelectorAll('button');
+  const [hintButton, showButton, nextButton, exitButton, previousButton, forwardButton] =
+    puz.querySelectorAll(':scope > button, .row > button');
   hintButton.onclick = hint;
   showButton.onclick = reveal;
   nextButton.onclick = next;
   exitButton.onclick = exit;
+  previousButton.onclick = () => go(number - 1);
+  forwardButton.onclick = next;
   side.onclick = (e) => {
     const a = e.target.dataset.a;
     if (a === 'puzzle') enter();
@@ -344,6 +410,7 @@ function puzzleTools(Chess) {
       on = playing && !p;
     document.body.classList.toggle('puz', p);
     puz.hidden = !p;
+    if (p) list();
     tabs.hidden = !on;
     $('menu').style.display = !p && (!playing || tab === 'menu') ? 'grid' : 'none';
     $('game').hidden = !on || tab !== 'game';
