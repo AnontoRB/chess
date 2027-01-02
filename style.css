@@ -1233,3 +1233,31 @@ body.evaling #stage {
     visibility: hidden;
   }
 }
+
+/* practice */
+#practice {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  max-height: calc(100dvh - 110px);
+  overflow: auto;
+}
+#practice[hidden] {
+  display: none;
+}
+#practice h3 {
+  margin: 8px 0 0;
+  font-size: 0.9rem;
+  opacity: 0.7;
+}
+#practice p {
+  white-space: pre-line;
+  font-weight: 700;
+}
+body.drill aside > :not(#practice) {
+  display: none !important;
+}
+body.coords #board .sq::before,
+body.coords #board .sq::after {
+  content: none !important;
+}

@@ -9,6 +9,7 @@ A chess website that runs in the browser.
 - Game Review powered by Stockfish, rating each move from Brilliant to Blunder, prepared while you play
 - Import a PGN file or pasted moves for review, with an evaluation bar
 - Puzzles
+- Practice: checkmates, endgames, openings and board coordinates
 - Saved games
 - Website themes, board and piece colours, light and dark mode
 - Saves files for offline use
@@ -20,7 +21,8 @@ A chess website that runs in the browser.
 | `index.html` | Page layout |
 | `style.css` | Styling and colours |
 | `app.js` | Game logic and review |
-| `book.js` | Opening positions marked Book in Game Review |
+| `book.js` | Opening positions and names |
+| `practice.js` | Practice drills |
 | `engine.js`, `engine.wasm` | Stockfish engine used by Game Review |
 | `sw.js` | Offline support |
 | `pieces/` | Piece pictures |

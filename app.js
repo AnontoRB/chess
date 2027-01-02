@@ -2344,6 +2344,13 @@ $('play').onclick = () => {
   }, 600);
 };
 // --- Opening names ---
+// the short code a position is filed under in book.js
+function bookKey(fen) {
+  let h = 2166136261;
+  for (const c of fen.split(' ').slice(0, 3).join(' ')) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  return (h >>> 0).toString(36);
+}
+const bookName = (fen) => BOOK_NAMES[bookKey(fen)];
 const OPENINGS = {
   e4: "King's Pawn",
   d4: "Queen's Pawn",
@@ -3115,11 +3122,7 @@ $('gear').onclick = () => {
     blunder: ['??', '#d63b3b', 'Blunder'],
   };
   // Is this position known opening theory? BOOK_POSITIONS comes from book.js.
-  function inBook(fen) {
-    let h = 2166136261;
-    for (const c of fen.split(' ').slice(0, 3).join(' ')) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
-    return BOOK_POSITIONS.has((h >>> 0).toString(36));
-  }
+  const inBook = (fen) => BOOK_POSITIONS.has(bookKey(fen));
   const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
   // Does this move give up material? True if a knight or better can be won on its square.
   function sacrifices(fen, m) {
@@ -3462,14 +3465,17 @@ $('gear').onclick = () => {
       });
     const avg = (c) =>
       R.acc[c].length ? (R.acc[c].reduce((a, b) => a + b) / R.acc[c].length).toFixed(1) : '-';
+    // the player at the bottom of the board comes first
+    const [one, two] = (me === 'w') !== flip ? ['w', 'b'] : ['b', 'w'],
+      colourName = { w: 'White', b: 'Black' };
     const table =
-      '<table class="rvt"><tr><th></th><th>White</th><th></th><th>Black</th></tr>' +
+      '<table class="rvt"><tr><th></th><th>' + colourName[one] + '</th><th></th><th>' + colourName[two] + '</th></tr>' +
       Object.entries(TAG)
         .map(([t, [icon, colour, name]]) => {
           const n = (c) => '<td style="color:' + colour + '">' + (R.count[c][t] || 0) + '</td>';
           return (
-            '<tr><th>' + name + '</th>' + n('w') +
-            '<td><i style="background:' + colour + '">' + icon + '</i></td>' + n('b') + '</tr>'
+            '<tr><th>' + name + '</th>' + n(one) +
+            '<td><i style="background:' + colour + '">' + icon + '</i></td>' + n(two) + '</tr>'
           );
         })
         .join('') +
@@ -3481,10 +3487,10 @@ $('gear').onclick = () => {
           : 'Mate in ' + (10000 - Math.abs(e))
         : (e > 0 ? '+' : '') + (e / 100).toFixed(2);
     $('rvout').innerHTML =
-      '<p><b>Accuracy</b> White ' +
-      avg('w') +
-      ' · Black ' +
-      avg('b') +
+      '<p><b>Accuracy</b> ' + colourName[one] + ' ' +
+      avg(one) +
+      ' · ' + colourName[two] + ' ' +
+      avg(two) +
       '</p><p><b>' +
       score +
       '</b>' +
@@ -4320,7 +4326,7 @@ function puzzleTools(Chess) {
       checked = true;
       setTimeout(() => {
         checked = false;
-        if (window.puzzle && !solved && game.history().length % 2 === 1) check();
+        if (window.puzzle && !window.drill && !solved && game.history().length % 2 === 1) check();
       }, 0);
     }
   };
