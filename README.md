@@ -20,7 +20,7 @@ A chess website that runs in the browser.
 |---|---|
 | `index.html` | Page layout |
 | `style.css` | Styling and colours |
-| `app.js` | Game logic and review |
+| `js/` | Game logic, one file per part: rules, board, bot, friend play, review, puzzles and so on |
 | `book.js` | Opening positions and names |
 | `practice.js` | Practice drills |
 | `engine.js`, `engine.wasm` | Stockfish engine used by Game Review |
@@ -55,3 +55,10 @@ When you change a file, raise the cache version in `sw.js` (for example `schess-
 - Merida pieces by Armando Hernandez Marroquin, GPLv2+, via lichess
 - `sounds/cc-*` are Chess.com's sounds and remain their property
 - Sounds by Enigmahack, AGPLv3+, via lichess
+
+## Tests
+
+```
+pip install playwright && playwright install chromium
+python3 -m unittest discover tests
+```

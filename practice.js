@@ -282,7 +282,7 @@
     // Game Review only: name the opening chosen by the player at the bottom of the board
     if (!$('rvnav').hidden) {
       const colour = (me === 'w') !== flip ? 'w' : 'b';
-      const replay = new Chess();
+      const replay = startPos();
       let name = '';
       for (const m of game.history()) {
         const made = replay.move(m);

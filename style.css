@@ -1261,3 +1261,13 @@ body.coords #board .sq::before,
 body.coords #board .sq::after {
   content: none !important;
 }
+
+/* Game Review summary */
+#game.rvsum > #opening, #game.rvsum > #moves, #game.rvsum > #status, #game.rvsum > #clock { display: none; }
+#rvout { display: grid; gap: 8px; }
+.rvt th, .rvt tr:first-child th { text-align: center; }
+.rvt td { width: 28%; }
+.rvt th i { margin-right: 8px; vertical-align: middle; }
+.rvt th { white-space: nowrap; }
+.rvt tr:not(:first-child):not(.acc) th { text-align: left; padding-left: 8px; }
+.rvt .acc b { display: block; padding: 8px 0; border: 1px solid #8886; border-radius: 8px; font-size: 1.2em; }
