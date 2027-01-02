@@ -133,7 +133,7 @@
   };
   // Shows the list of saved games.
   function list() {
-    if (window.puzzle) $('puz').querySelectorAll('button')[3].click();
+    if (window.puzzle) $('pexit').click();
     $('back').onclick();
     hist.hidden = false;
     document.body.classList.add('list');

@@ -88,7 +88,7 @@
 
   function menu() {
     // close a puzzle first, so its clock setting is put back
-    if (window.puzzle && !window.drill) $('puz').querySelectorAll('button')[3].click();
+    if (window.puzzle && !window.drill) $('pexit').click();
     prepare();
     game.reset();
     panel.replaceChildren(element('h2', 'Practice'));

@@ -1366,3 +1366,75 @@ div.spark {
     filter: brightness(1.35);
   }
 }
+
+/* desktop: the board and side panel use the whole window */
+@media (min-width: 901px) {
+  main,
+  body.noside main {
+    grid-template-columns: auto minmax(300px, 520px);
+    padding: 4px 12px;
+    --size: min(calc(100dvh - 112px), calc(100vw - 500px));
+  }
+  body.noside main {
+    --size: min(calc(100dvh - 112px), calc(100vw - 340px));
+  }
+  #stage {
+    gap: 2px;
+    align-content: start;
+  }
+  .bar {
+    height: 30px;
+  }
+  .bar output {
+    padding: 1px 12px;
+  }
+  #moves {
+    height: max(120px, calc(100dvh - 390px));
+  }
+}
+
+/* a compact, tidy puzzle panel */
+#puz:not([hidden]) {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  padding: 12px;
+}
+#puz h2,
+#puz p {
+  margin: 0;
+}
+#puz h2 {
+  font-size: 1.05rem;
+}
+#puz p {
+  font-size: 0.9rem;
+}
+#puz .row,
+#puz .b {
+  margin: 0;
+}
+#puz .b {
+  padding: 7px 8px;
+  font-size: 0.9rem;
+}
+#pmenu {
+  border-top: 1px solid rgb(127 127 127 / 0.3);
+  padding-top: 8px;
+}
+#pmenu .levels {
+  gap: 4px;
+}
+#pmenu .nums {
+  gap: 4px;
+  margin: 0;
+}
+#pmenu .levels button,
+#pmenu .nums button {
+  padding: 4px 2px;
+  font-size: 0.8rem;
+}
+#puz #pexit {
+  background: transparent;
+  opacity: 0.75;
+}

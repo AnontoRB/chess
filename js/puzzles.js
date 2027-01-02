@@ -132,7 +132,7 @@ function puzzleTools(Chess) {
   );
   const info = make('<section id="ginfo" hidden><h2>Game info</h2><p></p></section>');
   const puz = make(
-    '<section id="puz" hidden><h2></h2><p aria-live="polite"></p><div class="row"><button class="b">💡 Hint</button><button class="b">➜ Show move</button></div><button class="b main">Next puzzle</button><button class="b">Exit puzzles</button><div id="pmenu"><h3>All puzzles</h3><div class="levels" role="group" aria-label="Level"></div><div class="nums" role="group" aria-label="Puzzle number"></div><div class="row"><button class="b">◀ Previous</button><button class="b">Next ▶</button></div></div></section>',
+    '<section id="puz" hidden><h2></h2><p aria-live="polite"></p><div class="row"><button class="b">💡 Hint</button><button class="b">➜ Show move</button></div><div class="row"><button class="b">◀ Previous</button><button class="b main">Next ▶</button></div><div id="pmenu"><div class="levels" role="group" aria-label="Level"></div><div class="nums" role="group" aria-label="Puzzle number"></div></div><button class="b" id="pexit">Exit puzzles</button></section>',
   );
   document.querySelector('aside').prepend(tabs, puz);
   document.querySelector('aside').append(info);
@@ -330,7 +330,7 @@ function puzzleTools(Chess) {
       if (!done.includes(number)) done.push(number);
       remember();
       list();
-      message('✅ Solved! Press Next puzzle.');
+      message('✅ Solved! Press Next.');
       return;
     }
     const remaining = puzzle.mate - Math.ceil(game.history().length / 2);
@@ -370,14 +370,12 @@ function puzzleTools(Chess) {
     $('time').value = oldTime;
     $('back').onclick();
   }
-  const [hintButton, showButton, nextButton, exitButton, previousButton, forwardButton] =
-    puz.querySelectorAll(':scope > button, .row > button');
+  const [hintButton, showButton, previousButton, nextButton] = puz.querySelectorAll('.row > button');
   hintButton.onclick = hint;
   showButton.onclick = reveal;
   nextButton.onclick = next;
-  exitButton.onclick = exit;
+  $('pexit').onclick = exit;
   previousButton.onclick = () => go(number - 1);
-  forwardButton.onclick = next;
   side.onclick = (e) => {
     const a = e.target.dataset.a;
     if (a === 'puzzle') enter();
