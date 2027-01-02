@@ -2227,7 +2227,7 @@ $('vsbot').onclick = () => {
 };
 $('pgn').onclick = () => {
   navigator.clipboard
-    ?.writeText(game.pgn())
+    ?.writeText(fullPgn())
     .then(() => ($('pgn').textContent = 'Copied'))
     .catch(() => {});
   setTimeout(() => ($('pgn').textContent = 'Share'), 1500);
@@ -2389,7 +2389,7 @@ $('hint').onclick = () => {
 };
 $('save').onclick = () => {
   const a = document.createElement('a');
-  a.href = 'data:text/plain,' + encodeURIComponent(game.pgn());
+  a.href = 'data:text/plain,' + encodeURIComponent(fullPgn());
   a.download = 'schess.pgn';
   a.click();
 };
@@ -3114,28 +3114,12 @@ $('gear').onclick = () => {
     miss: ['✕', '#f06a60', 'Miss'],
     blunder: ['??', '#d63b3b', 'Blunder'],
   };
-  // Common opening lines. A move is "Book" while the game still follows one of them.
-  const BOOK = [
-    'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6',
-    'e4 e5 Nf3 Nc6 Bb5 Nf6 O-O Nxe4',
-    'e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3 d6',
-    'e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5',
-    'e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nf6',
-    'e4 e5 Nf3 Nc6 Nc3 Nf6 Bb5',
-    'e4 e5 Nf3 Nf6 Nxe5 d6 Nf3 Nxe4',
-    'e4 e5 Nc3 Nf6', 'e4 e5 f4 exf4', 'e4 e5 Bc4 Nf6',
-    'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6',
-    'e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3',
-    'e4 c5 Nf3 e6 d4 cxd4 Nxd4', 'e4 c5 Nc3 Nc6', 'e4 c5 c3 Nf6',
-    'e4 e6 d4 d5 Nc3 Nf6', 'e4 e6 d4 d5 e5 c5', 'e4 e6 d4 d5 Nd2',
-    'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Bf5', 'e4 c6 d4 d5 e5 Bf5',
-    'e4 d5 exd5 Qxd5 Nc3 Qa5', 'e4 d6 d4 Nf6 Nc3 g6', 'e4 g6 d4 Bg7', 'e4 Nf6 e5 Nd5',
-    'd4 d5 c4 e6 Nc3 Nf6 Bg5 Be7', 'd4 d5 c4 c6 Nf3 Nf6 Nc3', 'd4 d5 c4 dxc4 Nf3 Nf6',
-    'd4 d5 Bf4 Nf6 e3', 'd4 d5 Nf3 Nf6 Bf4',
-    'd4 Nf6 c4 g6 Nc3 Bg7 e4 d6', 'd4 Nf6 c4 e6 Nc3 Bb4', 'd4 Nf6 c4 e6 Nf3 b6',
-    'd4 Nf6 c4 g6 Nc3 d5', 'd4 Nf6 Bg5', 'd4 f5',
-    'c4 e5 Nc3 Nf6', 'c4 c5', 'c4 Nf6', 'Nf3 d5 g3', 'Nf3 Nf6 c4',
-  ].map((l) => l + ' ');
+  // Is this position known opening theory? BOOK_POSITIONS comes from book.js.
+  function inBook(fen) {
+    let h = 2166136261;
+    for (const c of fen.split(' ').slice(0, 3).join(' ')) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+    return BOOK_POSITIONS.has((h >>> 0).toString(36));
+  }
   const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
   // Does this move give up material? True if a knight or better can be won on its square.
   function sacrifices(fen, m) {
@@ -3196,6 +3180,8 @@ $('gear').onclick = () => {
           });
         }
       };
+      // forget earlier positions, so the same position always gets the same score
+      worker.postMessage('ucinewgame');
       worker.postMessage('position fen ' + fen);
       worker.postMessage('go depth 18');
     });
@@ -3221,7 +3207,7 @@ $('gear').onclick = () => {
         pool = Array.from({ length: size }, () => new Worker('engine.js'));
       worker = { terminate: () => pool.forEach((e) => e.terminate()) };
       // finished reviews are saved, so opening the same game again is quick
-      const line = 'sf17-d18 ' + moves.map((x) => x.san).join(' ');
+      const line = 'sf17-d18-v2 ' + moves.map((x) => x.san).join(' ');
       let saved = [];
       try {
         saved = JSON.parse(localStorage.getItem('schess-reviews')) || [];
@@ -3266,6 +3252,7 @@ $('gear').onclick = () => {
     const q = new Chess(),
       acc = { w: [], b: [] },
       count = { w: {}, b: {} };
+    let theory = true; // stays true until the game leaves the opening
     const list = moves.map((m, i) => {
       const best = ev[i].best,
         b = new Chess(q.fen()),
@@ -3280,8 +3267,11 @@ $('gear').onclick = () => {
       const sign = m.color === 'w' ? 1 : -1;
       const before = win(ev[i].cp * sign),
         now = win(ev[i + 1].cp * sign);
-      const played = moves.slice(0, i + 1).map((x) => x.san.replace(/[+#]/g, '')).join(' ') + ' ';
-      const book = BOOK.some((l) => l.startsWith(played));
+      // a named opening can contain a trap or a bad move, so those keep their real label
+      const after = new Chess(q.fen());
+      after.move(m);
+      theory = theory && inBook(after.fen());
+      const book = theory && loss < 0.1;
       // tricky: sound, and the opponent has only one good reply (not a simple recapture)
       const next = ev[i + 1],
         reply = moves[i + 1];
@@ -3737,12 +3727,25 @@ $('gear').onclick = () => {
     });
   }
   // Half the usual result points, plus or minus points for how well you played.
-  async function judge(old, other, score) {
-    const moves = game.history(),
-      colour = me,
-      game1 = shownEnd;
-    const acc = await accuracy(moves, colour);
+  const pending = () => {
+    try {
+      return JSON.parse(store('schess-pending')) || [];
+    } catch (e) {
+      return [];
+    }
+  };
+  async function judge(old, other, score, job) {
+    const game1 = job ? undefined : shownEnd;
+    if (!job) {
+      job = { id: Date.now(), old, other, score, moves: game.history(), colour: me };
+      store('schess-pending', JSON.stringify([...pending(), job]));
+    }
+    const acc = await accuracy(job.moves, job.colour);
     if (acc === null) return;
+    // another tab may have counted it already
+    const list = pending();
+    if (!list.some((x) => x.id === job.id)) return;
+    store('schess-pending', JSON.stringify(list.filter((x) => x.id !== job.id)));
     const expected = Math.min(85, 55 + old / 60),
       change = Math.max(-30, Math.min(30,
         Math.round(eloChange(old, other, score) / 2 + (acc - expected) * 0.8))),
@@ -3750,7 +3753,7 @@ $('gear').onclick = () => {
       provisional = Math.max(100, Math.round(old + eloChange(old, other, score))),
       next = Math.max(100, myRating() + old + change - provisional);
     store('schess-rating', next);
-    if (shownEnd === game1) {
+    if (game1 !== undefined && shownEnd === game1) {
       rated = next - old;
       showRating(next, rated);
     }
@@ -3763,6 +3766,8 @@ $('gear').onclick = () => {
   }
   let shownEnd = null,
     judging = false;
+  // finish any rating check that was cut off when the page closed
+  pending().forEach((job) => judge(job.old, job.other, job.score, job));
   function stats(counts) {
     const mine = counts?.[me],
       kinds =
@@ -4486,12 +4491,28 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http'))
     }
     return s in moved ? moved[s] : game.get(s);
   };
+  // Could this piece ever move there? Used to premove onto your own piece (a recapture).
+  const reaches = (p, from, to) => {
+    const x = to.charCodeAt(0) - from.charCodeAt(0),
+      y = (+to[1] - +from[1]) * (p.color === 'w' ? 1 : -1),
+      dx = Math.abs(x),
+      dy = Math.abs(y);
+    return {
+      p: dx === 1 && y === 1,
+      n: dx * dy === 2,
+      b: dx === dy,
+      r: !dx || !dy,
+      q: !dx || !dy || dx === dy,
+      k: dx <= 1 && dy <= 1,
+    }[p.type];
+  };
   const normalClick = click;
   click = function (s) {
     if (!live() || view !== null || lost || (game.turn() === me && !waiting()))
       return normalClick(s);
     if (premove.value === '0') return waiting() ? undefined : normalClick(s);
-    if (after(s)?.color === me) sel = s;
+    if (s === sel) sel = null;
+    else if (after(s)?.color === me && !(sel && reaches(after(sel), sel, s))) sel = s;
     else if (sel) {
       const m = { from: sel, to: s };
       queue = premove.value === '1' ? [m] : [...queue, m];
@@ -4542,3 +4563,61 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http'))
   };
   draw();
 })();
+
+// Game moves with the header tags that other chess sites ask for when importing.
+function fullPgn() {
+  const other = me === 'w' ? 'b' : 'w',
+    text = String(over || '');
+  const winner = game.in_checkmate()
+    ? game.turn() === 'w' ? 'b' : 'w'
+    : /you (win|won)|left/i.test(text) ? me
+    : /wins|you (lose|lost|resigned|ran out)/i.test(text) ? other
+    : null;
+  const result = winner
+    ? winner === 'w' ? '1-0' : '0-1'
+    : game.in_draw() || game.in_stalemate() || /draw/i.test(text) ? '1/2-1/2' : '*';
+  const mine = myName() || 'You',
+    theirs = rivalName(),
+    clean = (s) => s.replace(/["\\\]\[]/g, '');
+  const tags = {
+    Event: net ? 'Friendly game' : 'Game against bot',
+    Site: 'Schess',
+    Date: new Date().toISOString().slice(0, 10).replace(/-/g, '.'),
+    Round: '-',
+    White: clean(me === 'w' ? mine : theirs),
+    Black: clean(me === 'w' ? theirs : mine),
+    Result: result,
+  };
+  // keep the extra tags a game may already have, such as its starting position
+  const moves = game.pgn().replace(/^(\[.*\]\s*)+/, '').replace(/\s*(1-0|0-1|1\/2-1\/2|\*)\s*$/, '');
+  const setup = (game.pgn().match(/^\[(SetUp|FEN) .*\]$/gm) || []).join('\n');
+  return (
+    Object.entries(tags).map(([k, v]) => `[${k} "${v}"]`).join('\n') +
+    (setup ? '\n' + setup : '') +
+    '\n\n' + moves + ' ' + result + '\n'
+  );
+}
+
+// --- Flag fall without mating material is a draw, and Resign asks first ---
+// True if this colour cannot be expected to mate: a lone king, one bishop or
+// knight, or two knights against a lone king.
+function cannotMate(colour) {
+  const all = game.board().flat().filter(Boolean),
+    mine = all.filter((p) => p.color === colour && p.type !== 'k').map((p) => p.type).join(''),
+    theirsBare = all.filter((p) => p.color !== colour).length === 1;
+  return mine === '' || mine === 'b' || mine === 'n' || (mine === 'nn' && theirsBare);
+}
+const plainFinish = finish;
+finish = function (text) {
+  const iFlagged = text.startsWith('Time out'),
+    rivalFlagged = /ran out of time/.test(text);
+  const winner = iFlagged ? (me === 'w' ? 'b' : 'w') : me;
+  if ((iFlagged || rivalFlagged) && cannotMate(winner))
+    text = 'Draw: time ran out, but there are not enough pieces to mate.';
+  plainFinish(text);
+};
+const resignNow = $('resign').onclick;
+$('resign').onclick = () => {
+  if (over || game.game_over()) return;
+  if (confirm('Are you sure you want to resign?')) resignNow();
+};
