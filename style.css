@@ -1105,3 +1105,7 @@ label.stack {
 .rvt th { text-align: left; padding: 3px 0; }
 .rvt td, .rvt tr:first-child th { text-align: center; }
 .rvt i { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: #fff; font: bold 13px/1 sans-serif; }
+
+/* premove and check */
+.sq.pre { box-shadow: inset 0 0 0 100px rgba(70, 130, 220, 0.55); }
+.sq.chk { background: #d9363e !important; }

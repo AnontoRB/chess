@@ -2090,7 +2090,7 @@ function botTurn() {
     moved = Date.now();
     clock[last.color] += inc * 1000;
     draw();
-  }, 250);
+  }, 80);
 }
 // --- Starting, undoing and clocks ---
 function start(c) {
@@ -3169,7 +3169,7 @@ $('gear').onclick = () => {
     R = null;
   }
   // Asks the engine to rate one position.
-  function ask(fen) {
+  function ask(fen, worker) {
     return new Promise((res, rej) => {
       let cp = 0,
         second = null;
@@ -3197,7 +3197,7 @@ $('gear').onclick = () => {
         }
       };
       worker.postMessage('position fen ' + fen);
-      worker.postMessage('go depth 16');
+      worker.postMessage('go depth 18');
     });
   }
   // Turns an engine score into a winning chance from 0 to 1.
@@ -3216,20 +3216,30 @@ $('gear').onclick = () => {
     try {
       $('rvout').textContent = 'Loading the engine…';
       if (id !== run) return;
-      worker = new Worker('engine.js');
-      worker.postMessage('setoption name MultiPV value 2');
+      // several engines share the positions; one core is left free for the page
+      const size = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 2) - 1)),
+        pool = Array.from({ length: size }, () => new Worker('engine.js'));
+      worker = { terminate: () => pool.forEach((e) => e.terminate()) };
+      const jobs = [];
       for (let i = 0; i <= moves.length; i++) {
-        $('rvout').textContent = 'Analysing… ' + i + '/' + moves.length;
-        ev.push(
-          p.in_checkmate()
-            ? { cp: p.turn() === 'w' ? -10000 : 10000 }
-            : p.game_over()
-              ? { cp: 0 }
-              : await ask(p.fen()),
-        );
-        if (id !== run) return;
+        if (p.in_checkmate()) ev[i] = { cp: p.turn() === 'w' ? -10000 : 10000 };
+        else if (p.game_over()) ev[i] = { cp: 0 };
+        else jobs.push([i, p.fen()]);
         if (i < moves.length) p.move(moves[i]);
       }
+      let finished = moves.length + 1 - jobs.length;
+      await Promise.all(
+        pool.map(async (engine) => {
+          engine.postMessage('setoption name MultiPV value 2');
+          while (jobs.length && id === run) {
+            const [i, fen] = jobs.shift();
+            $('rvout').textContent = 'Analysing… ' + finished + '/' + moves.length;
+            ev[i] = await ask(fen, engine);
+            finished++;
+          }
+        }),
+      );
+      if (id !== run) return;
     } catch (e) {
       if (id !== run) return;
       stop();
@@ -4428,3 +4438,94 @@ function puzzleTools(Chess) {
 // keep a copy of the site for offline use
 if ('serviceWorker' in navigator && location.protocol.startsWith('http'))
   navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// --- Premove, forced think and the red square for check ---
+(() => {
+  const opt = (id, fallback) => {
+    const el = $(id);
+    try {
+      el.value = localStorage.getItem('schess-' + id) ?? fallback;
+    } catch (e) {}
+    el.onchange = () => {
+      try {
+        localStorage.setItem('schess-' + id, el.value);
+      } catch (e) {}
+      queue = [];
+      until = 0;
+      draw();
+    };
+    return el;
+  };
+  let queue = [],
+    until = 0,
+    seen = 0,
+    ticker = null;
+  const premove = opt('premove', '1'),
+    think = opt('think', '0');
+  const live = () => playing && !over && !game.game_over() && !window.puzzle && !window.viewing;
+  const waiting = () => Date.now() < until;
+  // what stands on a square once the queued premoves have been played
+  const after = (s) => {
+    const moved = {};
+    for (const { from, to } of queue) {
+      moved[to] = from in moved ? moved[from] : game.get(from);
+      moved[from] = null;
+    }
+    return s in moved ? moved[s] : game.get(s);
+  };
+  const normalClick = click;
+  click = function (s) {
+    if (!live() || view !== null || lost || (game.turn() === me && !waiting()))
+      return normalClick(s);
+    if (premove.value === '0') return waiting() ? undefined : normalClick(s);
+    if (after(s)?.color === me) sel = s;
+    else if (sel) {
+      const m = { from: sel, to: s };
+      queue = premove.value === '1' ? [m] : [...queue, m];
+      sel = null;
+    } else queue = [];
+    draw();
+  };
+  function play() {
+    if (!queue.length || !live() || view !== null || game.turn() !== me || waiting()) return;
+    const m = queue.shift();
+    if (!game.moves({ square: m.from, verbose: true }).some((x) => x.to === m.to)) {
+      queue = [];
+      return draw();
+    }
+    sel = m.from;
+    normalClick(m.to);
+  }
+  const normalDraw = draw;
+  draw = function () {
+    const n = game.history().length;
+    if (!live()) {
+      queue = [];
+      until = 0;
+    } else if (n < seen) {
+      queue = [];
+      until = 0;
+    } else if (n > seen && game.turn() === me && think.value !== '0') {
+      // no forced wait when your clock is nearly out
+      const short = +$('time').value && clock[me] < 30000;
+      until = short ? 0 : Date.now() + 15000;
+    }
+    seen = n;
+    normalDraw();
+    const square = (s) => $('board').querySelector(`[data-s="${s}"]`);
+    for (const m of queue) for (const s of [m.from, m.to]) square(s)?.classList.add('pre');
+    if (view === null && game.in_check())
+      for (const s of game.SQUARES) {
+        const p = game.get(s);
+        if (p?.type === 'k' && p.color === game.turn()) square(s)?.classList.add('chk');
+      }
+    if (waiting()) {
+      $('status').textContent = 'Think: ' + Math.ceil((until - Date.now()) / 1000) + 's';
+      ticker ??= setTimeout(() => {
+        ticker = null;
+        draw();
+      }, 500);
+    } else if (queue.length) setTimeout(play, 60);
+  };
+  draw();
+})();
