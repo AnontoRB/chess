@@ -3220,6 +3220,13 @@ $('gear').onclick = () => {
       const size = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 2) - 1)),
         pool = Array.from({ length: size }, () => new Worker('engine.js'));
       worker = { terminate: () => pool.forEach((e) => e.terminate()) };
+      // finished reviews are saved, so opening the same game again is quick
+      const line = 'sf17-d18 ' + moves.map((x) => x.san).join(' ');
+      let saved = [];
+      try {
+        saved = JSON.parse(localStorage.getItem('schess-reviews')) || [];
+      } catch (e) {}
+      const hit = saved.find((x) => x[0] === line);
       const jobs = [];
       for (let i = 0; i <= moves.length; i++) {
         if (p.in_checkmate()) ev[i] = { cp: p.turn() === 'w' ? -10000 : 10000 };
@@ -3227,6 +3234,8 @@ $('gear').onclick = () => {
         else jobs.push([i, p.fen()]);
         if (i < moves.length) p.move(moves[i]);
       }
+      if (hit) hit[1].forEach((x, i) => (ev[i] = x));
+      if (hit) jobs.length = 0;
       let finished = moves.length + 1 - jobs.length;
       await Promise.all(
         pool.map(async (engine) => {
@@ -3240,6 +3249,10 @@ $('gear').onclick = () => {
         }),
       );
       if (id !== run) return;
+      if (!hit)
+        try {
+          localStorage.setItem('schess-reviews', JSON.stringify([[line, ev], ...saved].slice(0, 20)));
+        } catch (e) {}
     } catch (e) {
       if (id !== run) return;
       stop();
