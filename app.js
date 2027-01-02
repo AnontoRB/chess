@@ -1806,7 +1806,7 @@ function loadScript(src) {
   );
 }
 // fetch the sounds after the page has appeared
-const SOUNDS = {"sfx":["sounds/sfx-move.mp3","sounds/sfx-capture.mp3"],"piano":["sounds/piano-move.mp3","sounds/piano-capture.mp3"],"nes":["sounds/nes-move.mp3","sounds/nes-capture.mp3"],"futuristic":["sounds/futuristic-move.mp3","sounds/futuristic-capture.mp3"],"wood":["sounds/wood-move.wav","sounds/wood-capture.wav"]};
+const SOUNDS = {"tap":["sounds/tap-move.wav","sounds/tap-capture.wav"],"sfx":["sounds/sfx-move.mp3","sounds/sfx-capture.mp3"],"piano":["sounds/piano-move.mp3","sounds/piano-capture.mp3"],"nes":["sounds/nes-move.mp3","sounds/nes-capture.mp3"],"futuristic":["sounds/futuristic-move.mp3","sounds/futuristic-capture.mp3"],"wood":["sounds/wood-move.wav","sounds/wood-capture.wav"]};
 async function sound(capture) {
   const set = SOUNDS[$('sound').value];
   if (!set) return;
@@ -3407,6 +3407,32 @@ $('gear').onclick = () => {
     if (wanted) go(0);
     else draw();
   }
+  // The bar beside the board: the white part grows when White is ahead.
+  const bar = document.createElement('div');
+  bar.id = 'evalbar';
+  bar.setAttribute('role', 'img');
+  bar.innerHTML = '<i></i><b></b>';
+  function evalBar(cp) {
+    const stage = $('stage'),
+      on = cp !== null && !!stage;
+    document.body.classList.toggle('evaling', on);
+    if (!on) return bar.remove();
+    stage.append(bar);
+    bar.style.top = $('board').offsetTop + 'px';
+    bar.style.height = $('board').offsetHeight + 'px';
+    const mate = Math.abs(cp) > 9000,
+      share = mate ? (cp > 0 ? 1 : 0) : win(cp),
+      text = mate
+        ? Math.abs(cp) === 10000
+          ? cp > 0 ? '1-0' : '0-1'
+          : 'M' + (10000 - Math.abs(cp))
+        : (Math.abs(cp) / 100).toFixed(1);
+    bar.classList.toggle('flipped', (me === 'w') === flip); // Black is at the bottom
+    bar.classList.toggle('black', share < 0.5);
+    bar.firstChild.style.height = share * 100 + '%';
+    bar.lastChild.textContent = text;
+    bar.setAttribute('aria-label', 'Evaluation: ' + (cp < 0 ? 'Black ' : 'White ') + text);
+  }
   // Shows the results, graph and best-move arrow.
   function ui() {
     const done = !!(over || game.game_over()) && game.history().length > 0;
@@ -3416,6 +3442,7 @@ $('gear').onclick = () => {
     const g = $('rvgraph');
     g.toggleAttribute('hidden', !R?.list);
     $('rvnav').hidden = !R?.list;
+    evalBar(R?.list ? R.ev[view ?? R.list.length].cp : null);
     if (!R) {
       $('rvout').textContent = '';
       return;
@@ -3619,6 +3646,8 @@ $('gear').onclick = () => {
       [mine, me, myName() || 'You'],
       [theirs, me === 'w' ? 'b' : 'w', rivalName()],
     ].forEach(([bar, c, name]) => {
+      // an imported game shows the names from its file
+      if (window.viewing && window.names) name = window.names[c];
       bar.children[0].textContent = (c === 'w' ? '♔ ' : '♚ ') + name;
       const o = bar.children[1];
       o.hidden = !playing || !+$('time').value;
@@ -4402,6 +4431,7 @@ function puzzleTools(Chess) {
     oldTime = $('time').value;
     $('time').value = 0;
     window.viewing = true;
+    window.names = g.names || null;
     g.moves.forEach((m) => game.move(m));
     me = g.me;
     playing = true;
@@ -4411,6 +4441,80 @@ function puzzleTools(Chess) {
     draw();
     $('rvgo').click();
   }
+  // Import a game: a PGN file, or moves pasted as text.
+  const imp = document.createElement('div');
+  imp.id = 'import';
+  imp.innerHTML =
+    '<div class="drop"><textarea rows="5" aria-label="Moves or PGN" placeholder="Drop a PGN file here, or paste the moves, for example: 1. e4 e5 2. Nf3 Nc6"></textarea></div>' +
+    '<input type="file" accept=".pgn,.txt,text/plain" hidden><button type="button" class="b">Choose file</button>' +
+    '<button type="button" class="b main">Analyse</button><p role="alert"></p>';
+  const drop = imp.querySelector('.drop'),
+    text = imp.querySelector('textarea'),
+    picker = imp.querySelector('input'),
+    [choose, go_] = imp.querySelectorAll('button'),
+    problem = imp.querySelector('p');
+  // Reads the first game in the text. Returns its moves, or an error message.
+  function readGame(source) {
+    const tags = {};
+    let body = source
+      .replace(/^\uFEFF/, '')
+      .replace(/^\s*\[(\w+)\s+"(.*)"\]\s*$/gm, (all, name, value) => {
+        if (!(name in tags)) tags[name] = value;
+        return ' ';
+      })
+      .replace(/\{[^}]*\}|;[^\n]*/g, ' ');
+    // drop side lines, which can sit inside one another
+    for (let last = null; last !== body; ) {
+      last = body;
+      body = body.replace(/\([^()]*\)/g, ' ');
+    }
+    if (tags.FEN) return { error: 'Games that start from a set-up position are not supported yet.' };
+    const chess = new Chess();
+    for (let word of body.replace(/\$\d+/g, ' ').replace(/\d+\s*\.+/g, ' ').split(/\s+/)) {
+      if (/^(1-0|0-1|1\/2-1\/2|\*)$/.test(word)) break;
+      word = word.replace(/[!?]+$/, '').replace(/^0-0-0/, 'O-O-O').replace(/^0-0/, 'O-O');
+      if (!word) continue;
+      if (!chess.move(word, { sloppy: true }))
+        return { error: `Could not read move ${Math.floor(chess.history().length / 2) + 1}: "${word.slice(0, 20)}"` };
+    }
+    if (!chess.history().length) return { error: 'No moves found.' };
+    const result = { '1-0': 'White won', '0-1': 'Black won', '1/2-1/2': 'Draw' }[tags.Result];
+    const names = { w: (tags.White || 'White').slice(0, 30), b: (tags.Black || 'Black').slice(0, 30) };
+    return { moves: chess.history(), result: result || 'Imported game', names };
+  }
+  function analyseText() {
+    const g = readGame(text.value);
+    problem.textContent = g.error || '';
+    if (g.error) return;
+    open({ ...g, me: 'w', times: [] });
+  }
+  async function load(file) {
+    if (!file) return;
+    if (file.size > 1e6) return (problem.textContent = 'That file is too big (1 MB at most).');
+    try {
+      text.value = await file.text();
+    } catch (e) {
+      return (problem.textContent = 'Could not open that file.');
+    }
+    analyseText();
+  }
+  go_.onclick = analyseText;
+  choose.onclick = () => picker.click();
+  picker.onchange = () => {
+    load(picker.files[0]);
+    picker.value = '';
+  };
+  drop.ondragover = (e) => {
+    e.preventDefault();
+    drop.classList.add('over');
+  };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = (e) => {
+    e.preventDefault();
+    drop.classList.remove('over');
+    if (e.dataTransfer.files.length) load(e.dataTransfer.files[0]);
+    else text.value = e.dataTransfer.getData('text');
+  };
   // Shows the list of saved games.
   function list() {
     if (window.puzzle) $('puz').querySelectorAll('button')[3].click();
@@ -4421,6 +4525,8 @@ function puzzleTools(Chess) {
     hist.innerHTML =
       '<h2>Your games</h2>' +
       (all.length ? '' : '<p>No games yet. Finish a game and it will show up here.</p>');
+    hist.querySelector('h2').before(imp);
+    problem.textContent = '';
     all.forEach((g) => {
       const b = document.createElement('button');
       b.className = 'b';
@@ -4433,14 +4539,18 @@ function puzzleTools(Chess) {
             : ['Unfinished', ''];
       // games saved before this change have no ratings
       b.innerHTML =
-        `<span>(${g.opp === 'Friend' ? 'Friend' : 'Bot'}) <b class="${kind}">${word}</b></span>` +
+        `<span><em></em> <b class="${kind}">${word}</b></span>` +
         `<small></small>`;
+      // a friend's own name is shown, if they gave one
+      b.querySelector('em').textContent =
+        g.opp !== 'Friend' ? '(Bot)' : g.oppName && g.oppName !== 'Friend' ? g.oppName + ' (Friend)' : '(Friend)';
       b.querySelector('small').textContent =
         `${g.myName || myName() || 'You'} ${+g.myElo || '—'} · ` +
         `${g.oppName || g.opp} ${+g.oppElo || '—'}`;
       b.onclick = () => open(g);
       hist.append(b);
     });
+    mark(); // highlight Game Review in the side menu
   }
   function record(result) {
     saved = true;
